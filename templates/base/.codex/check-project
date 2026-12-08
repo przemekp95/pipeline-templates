@@ -1,7 +1,9 @@
 #!/bin/sh
 set -eu
 
-node ./.codex/check-adrs.cjs
+actionlint
+python3 -B ./.codex/check-adrs.py
+./.codex/audit-dependencies
 for check in lint format:check typecheck test build; do
-    "$@" run "$check"
+    "$@" "$check"
 done
