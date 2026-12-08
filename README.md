@@ -27,6 +27,29 @@ Warianty npm, pnpm i Composer uruchamiają przez `./.codex/verify` ten sam zesta
 
 Brak wymaganego skryptu lub wynik inny niż zero przerywa weryfikację. Istniejące projekty mogą podpiąć dotychczasowe polecenia pod wymagane nazwy i przenieść swój indeks ADR do `docs/adr/`. Audyt korzysta ze skonfigurowanego rejestru pakietów lub źródła komunikatów bezpieczeństwa. Projekty hybrydowe, np. Laravel z osobnym lockfile’em Node, mogą dołączyć drugi audyt w `.codex/audit-dependencies`. Bramka sprawdza strukturę ADR. Potrzebę sporządzenia i jakość decyzji ocenia się w review.
 
+## Od otwarcia PR do zielonego main
+
+Celem jest **najwyżej 10 minut od otwarcia PR do zakończenia wymaganych kontroli dla commita po scaleniu na `main`**. Do czasu wlicza się oczekiwanie na runnera, review, scalenie, CI na `main` i ponowne próby. Limit `timeout-minutes` dotyczy pojedynczego joba.
+
+Workflow `PR to green timing` dodaje do GitHub Actions podsumowanie z czasem od otwarcia PR do scalenia oraz od scalenia do końca ostatniego uruchomionego joba. Przekroczenie celu daje adnotację ostrzegawczą. Nieudana weryfikacja jest raportowana jako brak zielonego wyniku. Push bez jednoznacznego powiązania z PR jest pomijany.
+
+Po skopiowaniu bazy dopasuj nazwę workflowu i gałąź w `pr-main-timing.yml`. Domyślnie obserwowany jest workflow `CI` na `main`. Jeśli projekt ma kilka obowiązkowych workflowów po scaleniu, użyj jako źródła pomiaru jednego workflowu, który kończy się dopiero po wszystkich wymaganych kontrolach. Pomiar bazy obejmuje jedno uruchomienie CI dla danego commita.
+
+### Dobór kontroli do zmiany
+
+Wspólna bramka jakości działa dla każdego PR. Dodatkowe kontrole dobieraj na podstawie zmienionych ścieżek, zależności między komponentami i tego, co trafi do artefaktu.
+
+| Zmiana | Dodatkowe kontrole na PR | Artefakt lub kontrola po scaleniu |
+| --- | --- | --- |
+| Dokumentacja i ADR poza ścieżką budowania | Wystarcza wspólna bramka. | Bez obrazu wynikającego wyłącznie z tej zmiany. |
+| Frontend, routing lub wspólna biblioteka UI | Testy dotkniętych komponentów i scenariusze Playwright na zbudowanej aplikacji. | Build strony lub obrazu, który ją dostarcza. |
+| API, uprawnienia, płatności, zadania lub webhooki | Testy integracyjne dotkniętych usług i kontraktów. | Obrazy usług i workerów korzystających ze zmienionego kodu. |
+| Dockerfile, Compose, pliki lock lub zależności współdzielone | Build i smoke test wszystkich obrazów korzystających z tych plików. | Publikacja po digescie zgodnie z polityką projektu. |
+| Schemat bazy, migracje, skrypty backupu | Migracja na testowej bazie i odtworzenie syntetycznej kopii z asercjami. | Kontrola gotowości wersji i zgodności migracji. |
+| Workflowy, konfiguracja wspólna lub niepełny diff | Pełny zestaw kontroli istotnych dla projektu. | Wszystkie obrazy objęte zmianą. Przy nieznanym zakresie sprawdź wszystkie. |
+
+Nocne i harmonogramowe kontrole mogą uzupełniać ścieżkę PR. Gdy konkretny test jest wymagany do uznania `main` za zielony, jego czas wchodzi do celu 10 minut.
+
 ## Dodatki
 
 | Katalog | Kiedy wybrać | Co dopasować |

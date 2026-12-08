@@ -8,6 +8,7 @@ python3 -B -m unittest discover -s tests
 fixture_root=$(mktemp -d)
 trap 'rm -rf -- "$fixture_root"' EXIT
 node -e 'if (process.versions.node.split(".")[0] !== "26") process.exit(1)'
+node --test tests/pr-main-timing.test.cjs
 printf '%s\n' lint format:check typecheck test build > "$fixture_root/expected-checks"
 for manager in npm pnpm composer; do
     fixture="$fixture_root/$manager"
