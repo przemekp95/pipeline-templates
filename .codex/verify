@@ -8,6 +8,7 @@ python3 -B -m unittest discover -s tests
 fixture_root=$(mktemp -d)
 trap 'rm -rf -- "$fixture_root"' EXIT
 node -e 'if (process.versions.node.split(".")[0] !== "26") process.exit(1)'
+printf '%s\n' lint format:check typecheck test build > "$fixture_root/expected-checks"
 for manager in npm pnpm; do
     fixture="$fixture_root/$manager"
     mkdir -p "$fixture"
@@ -17,9 +18,38 @@ for manager in npm pnpm; do
     (
         cd "$fixture"
         git init -q
-        printf '{"name":"ci-starter-smoke","version":"1.0.0","private":true,"packageManager":"%s","scripts":{"check":"node --test"}}\n' \
-            "$(if [ "$manager" = npm ]; then printf 'npm@%s' "$(npm --version)"; else printf '%s' 'pnpm@9.12.2'; fi)" > package.json
-        printf "const assert = require('node:assert/strict'); assert.match(process.version, /^v26[.]/);\n" > check.test.cjs
+        package_manager=$(if [ "$manager" = npm ]; then printf 'npm@%s' "$(npm --version)"; else printf '%s' 'pnpm@9.12.2'; fi)
+        node - "$package_manager" <<'JS'
+const { writeFileSync } = require('node:fs');
+const checks = ['lint', 'format:check', 'typecheck', 'test', 'build'];
+const scripts = Object.fromEntries(checks.map(check => [check, 'node record-step.cjs ' + check]));
+const manifest = { name: 'ci-starter-smoke', version: '1.0.0', private: true, packageManager: process.argv[2], scripts };
+writeFileSync('package.json', JSON.stringify(manifest) + '\n');
+JS
+        cat > record-step.cjs <<'JS'
+const { appendFileSync } = require('node:fs');
+const check = process.argv[2];
+appendFileSync('ran-checks', check + '\n');
+if (check === process.env.FAILING_CHECK) process.exit(1);
+JS
+        mkdir -p docs/adr
+        cat > docs/adr/0001-example.md <<'ADR'
+# 0001. Example decision
+
+Status: Accepted
+
+## Context
+
+An example fixture.
+
+## Decision
+
+Use the shared project checks.
+
+## Consequences
+
+Both variants run the same checks.
+ADR
         case "$manager" in
             npm)
                 npm install --package-lock-only --ignore-scripts --offline
@@ -32,5 +62,36 @@ for manager in npm pnpm; do
         esac
         actionlint
         ./.codex/verify
+        diff -u "$fixture_root/expected-checks" ran-checks
+
+        if FAILING_CHECK=test ./.codex/verify > failing-check.log 2>&1; then
+            echo "An unsuccessful test passed verification ($manager)." >&2
+            exit 1
+        fi
+        test "$(tail -n 1 ran-checks)" = test
+
+        cp docs/adr/0001-example.md docs/adr/0001-duplicate.md
+        if ./.codex/verify > duplicate-adr.log 2>&1; then
+            echo "A duplicate ADR number passed verification ($manager)." >&2
+            exit 1
+        fi
+        grep -F 'duplicate ADR number 0001' duplicate-adr.log
+        rm docs/adr/0001-duplicate.md
+
+        sed '/^## Decision$/d' docs/adr/0001-example.md > docs/adr/0002-incomplete.md
+        if ./.codex/verify > incomplete-adr.log 2>&1; then
+            echo "An ADR without a decision passed verification ($manager)." >&2
+            exit 1
+        fi
+        grep -F 'missing section ## Decision' incomplete-adr.log
+        rm docs/adr/0002-incomplete.md
+
+        npm pkg delete scripts.format:check
+        if ./.codex/verify > missing-check.log 2>&1; then
+            echo "A missing formatting check passed verification ($manager)." >&2
+            exit 1
+        fi
+        grep -F 'format:check' missing-check.log
+        printf '%s: shared checks and failure cases passed.\n' "$manager"
     )
 done
