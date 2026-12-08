@@ -1,0 +1,47 @@
+name: Browser E2E
+on:
+  workflow_call:
+    inputs:
+      project:
+        description: Optional Playwright project name.
+        type: string
+        default: ''
+      artifact-suffix:
+        description: Unique suffix when the caller uses this workflow multiple times.
+        type: string
+        default: browser
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node
+      - name: Install Chromium
+        run: ./node_modules/.bin/playwright install --with-deps chromium
+      - name: Run browser tests
+        env:
+          PLAYWRIGHT_PROJECT: ${{ inputs.project }}
+        run: |
+          args=()
+          if [ -n "$PLAYWRIGHT_PROJECT" ]; then
+            args+=(--project="$PLAYWRIGHT_PROJECT")
+          fi
+          ./node_modules/.bin/playwright test "${args[@]}"
+      - name: Upload diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: playwright-${{ inputs.artifact-suffix }}
+          path: |
+            playwright-report/
+            test-results/
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Clean up test state
+        if: always() && hashFiles('.ci/playwright-cleanup') != ''
+        run: ./.ci/playwright-cleanup
