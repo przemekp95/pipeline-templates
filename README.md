@@ -68,6 +68,48 @@ production:
 
 Ustaw zmienną repozytorium `PR_TIMING_PRODUCTION_JOBS` na pełną nazwę joba widoczną w Actions, np. `production / deploy`. Kilka nazw rozdziel przecinkami, jeśli workflow ma alternatywne ścieżki wdrożenia. Gdy oczekiwany job się nie wykona albo weryfikacja produkcji zawiedzie, raport sygnalizuje brak potwierdzenia. Dopasuj środowisko `production`, uwierzytelnienie i dwa skrypty projektu. `.ci/deploy-production.sh` dostaje obraz i revision. `.ci/verify-production.sh` dostaje oczekiwany revision, sprawdza gotowość działającej usługi i wypisuje tylko rzeczywisty revision. W Pages odpowiednikiem jest wdrożenie zweryfikowanego statycznego artefaktu po pomyślnym CI.
 
+### CD ze stagingiem i promocją zestawu obrazów
+
+Użyj `templates/production-bundle`, gdy wydanie składa się z kilku obrazów lub
+przechodzi przez staging. Repozytorium projektu buduje obrazy, zapisuje ich
+digesty dla wspólnego SHA, uruchamia wymagane kontrole, a następnie wywołuje
+`cd-release.yml`. W osobnym workflow koordynującym, np. `Delivery`, ustaw
+trigger `push` dla domyślnej gałęzi i wywołaj CI oraz CD jako osobne joby. Gdy
+kontrole działają w kilku workflowach, dodaj job zbierający ich wyniki dla
+tego samego SHA. Zielony wynik jednej bramki nie zastępuje pozostałych.
+Poniższy fragment zakłada, że `verify-release` obejmuje wszystkie bramki,
+a `release-images` zwraca ich kompletny zestaw obrazów.
+
+```yaml
+production:
+  needs: [verify-release, release-images]
+  uses: ./.github/workflows/cd-release.yml
+  with:
+    bundle: ${{ needs.release-images.outputs.bundle }}
+```
+
+Wyjście `bundle` niesie obiekt JSON z pełnym `revision` i polem `images`,
+które mapuje nazwy komponentów na pełne referencje `image@sha256:…`.
+Przed użyciem szablonu dopisz trzy skrypty projektu.
+
+| Skrypt | Kontrakt |
+| --- | --- |
+| `.ci/stage-release.sh <manifest>` | Sprawdza komplet komponentów, uruchamia wskazane digesty na stagingu i wykonuje jego smoke test. |
+| `.ci/promote-staged-release.sh <manifest>` | Potwierdza zgodność stagingu, promuje te same obrazy i realizuje procedurę rollbacku projektu przy nieudanym przełączeniu. |
+| `.ci/verify-release.sh <revision>` | Sprawdza zdrowie i publiczne zachowanie produkcji. Przy sukcesie wypisuje na standardowe wyjście wyłącznie rewizję działającej wersji. |
+
+Workflow serializuje wydania, sprawdza aktualny SHA przed stagingiem i przed
+promocją oraz raportuje błąd, gdy produkcja zgłosi inną rewizję. Dostęp do
+hosta, pakietów i środowiska ustaw w repozytorium projektu. Przed włączeniem
+autopromocji sprawdź ścieżkę na stagingu oraz ogranicz dostęp produkcyjny
+do zaufanych uruchomień z domyślnej gałęzi. Migracje i zmiany konfiguracji
+obsłuż zgodnie z runbookiem projektu.
+
+W `pr-main-timing.yml` obserwuj koordynator `Delivery` i ustaw
+`PR_TIMING_PRODUCTION_JOBS=production / deploy`. Raport poda wynik CI przed
+produkcją oraz pełny czas do smoke testu tego samego wydania. Nie uruchamiaj
+drugiej produkcyjnej ścieżki dla tego samego pushu.
+
 ### Jak skracać ścieżkę krytyczną
 
 - Uruchamiaj niezależne joby na równoległych runnerach. Lint, testy jednostkowe, audyt, niezależne integracje i budowa artefaktu mogą działać jednocześnie, jeśli nie potrzebują nawzajem wyników. Ustawiaj `needs` tylko tam, gdzie job odbiera artefakt lub wymaga wyniku poprzedniego etapu.
@@ -104,6 +146,7 @@ Dodatki używają `ci-impact.yml` i obsługują `workflow_call`. Jeżeli zielone
 | `templates/pages` | Publikacja statycznej strony z przetestowanego artefaktu dla wariantów Node. | Ustaw GitHub Actions jako źródło Pages i skonfiguruj środowisko `github-pages`. Skrypt `build` ma utworzyć `dist/` i zweryfikować gotowe wyjście, np. uruchamiając na nim smoke test. Dostosuj ścieżkę i gałąź dla innego układu. |
 | `templates/container` | Ręczne publikowanie obrazów z gałęzi domyślnej do GHCR. | Dodaj `Dockerfile` i `.dockerignore` oraz sprawdź uprawnienia pakietu. Artifact `image-ref` podaje pełne `image@sha256:…` dla osobnego wdrożenia. Workflow uruchamia weryfikację przed publikacją obrazu. |
 | `templates/production` | Automatyczne wdrożenie przetestowanego obrazu po zielonych kontrolach. | Podłącz z `CI`, przekaż digest, dopasuj skrypty dostawcy, środowisko i nazwę joba dla raportu. |
+| `templates/production-bundle` | CD ze stagingiem, promocją zestawu digestów i publicznym smoke testem. | Podepnij bramkę dla tego samego SHA, trzy skrypty dostawcy i raport czasu koordynatora. |
 | `templates/docker-smoke` | Zbudowanie obrazu i sprawdzenie gotowości na PR, po zmianie `main` i ręcznie. | Ustaw obrazy, port i ścieżkę gotowości w `.github/ci-images.json`. Aplikacja ma wystartować z testową konfiguracją i zwrócić HTTP 2xx. Skrypt wystawia port tylko na loopback i sprząta testowy kontener. Lokalnie uruchom `SMOKE_PORT=8080 SMOKE_PATH=/health bash .ci/docker-smoke.sh`. |
 | `templates/backup-restore` | Próbne odtworzenie kopii PostgreSQL na PR, ręcznie i we wtorki o 03:29 UTC. | Dopasuj `POSTGRES_IMAGE` do wersji projektu oraz rozszerz `.ci/backup-seed.sql` i `.ci/backup-verify.sql` o syntetyczne dane i asercje projektu. Domyślnie workflow uruchamia `pg_dump` i `pg_restore` w dwóch świeżych kontenerach bez sieci. Lokalnie uruchom `bash .ci/backup-restore.sh`. |
 
