@@ -1,0 +1,12 @@
+{
+  "images": [
+    {
+      "name": "app",
+      "paths": ["."],
+      "context": ".",
+      "dockerfile": "Dockerfile",
+      "port": 8080,
+      "health_path": "/health"
+    }
+  ]
+}

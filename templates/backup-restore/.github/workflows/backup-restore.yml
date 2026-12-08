@@ -2,12 +2,17 @@ name: PostgreSQL backup restore test
 on:
   pull_request:
   workflow_dispatch:
+  workflow_call:
   schedule:
     - cron: '29 3 * * 2'
 permissions:
   contents: read
 jobs:
+  impact:
+    uses: ./.github/workflows/ci-impact.yml
   backup-restore:
+    needs: impact
+    if: needs.impact.outputs.backup == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

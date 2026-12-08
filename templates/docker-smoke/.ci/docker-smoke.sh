@@ -22,7 +22,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-docker build --tag "$image" .
+docker build --tag "$image" --file "${SMOKE_DOCKERFILE:-Dockerfile}" -- "${SMOKE_CONTEXT:-.}"
 container=$(docker create --publish "127.0.0.1::$port" "$image")
 docker start "$container" >/dev/null
 address=$(docker port "$container" "$port/tcp")
