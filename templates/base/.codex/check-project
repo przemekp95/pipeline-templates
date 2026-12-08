@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+
+node ./.codex/check-adrs.cjs
+for check in lint format:check typecheck test build; do
+    "$@" run "$check"
+done
