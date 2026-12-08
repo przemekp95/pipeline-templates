@@ -93,6 +93,11 @@ ADR
         ./.codex/verify
         diff -u "$fixture_root/expected-checks" ran-checks
 
+        rm ran-checks
+        ./.codex/check quick
+        printf '%s\n' lint format:check typecheck > "$fixture_root/expected-quick"
+        diff -u "$fixture_root/expected-quick" ran-checks
+
         if FAILING_CHECK=test ./.codex/verify > failing-check.log 2>&1; then
             echo "An unsuccessful test passed verification ($manager)." >&2
             exit 1
