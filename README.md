@@ -37,27 +37,32 @@ Po skopiowaniu bazy dopasuj nazwę workflowu i gałąź w `pr-main-timing.yml`. 
 
 ### Dobór kontroli do zmiany
 
-Wspólna bramka jakości działa dla każdego PR. Dodatkowe kontrole dobieraj na podstawie zmienionych ścieżek, zależności między komponentami i tego, co trafi do artefaktu.
+Wspólna bramka jakości działa dla każdego PR i publikuje plan w podsumowaniu joba `verify`. Klasyfikator porównuje bazę PR z testowanym commitem, a na `push` używa poprzedniego i nowego commita. Przeniesienie pliku uwzględnia obie ścieżki.
 
-| Zmiana | Dodatkowe kontrole na PR | Artefakt lub kontrola po scaleniu |
+- W `.github/ci-impact.json` wpisz pliki dokumentacji, które nie zasilają żadnego artefaktu, i reguły `paths` → `checks`. Dostępne kontrole to `playwright`, `integration` i `backup`. Wskaż też wszystkich konsumentów współdzielonego kodu, np. reguła dla klienta API może wybrać Playwright i integracje.
+- Wpis ścieżki zakończony `/` obejmuje katalog. Pozostałe wpisy oznaczają dokładne nazwy plików. Reguły dla wszystkich pasujących ścieżek sumują się. Nieznana ścieżka, brak pełnego diffu, zmiana workflowu, lockfile’a lub konfiguracji kontenerów uruchamia pełny zestaw wdrożonych dodatków. Uruchomienia ręczne i harmonogramowe też wybierają pełny zakres.
+- Przy Dockerze wpisz w `.github/ci-images.json` pozycję dla każdego obrazu. `paths` musi obejmować wszystkie jego wejścia, w tym współdzielone biblioteki. `context`, `dockerfile`, `port` i `health_path` opisują uruchomienie smoke testu. Starter zawiera jeden obraz z kontekstem `.`. Klasyfikator wybiera obrazy do budowy i sprawdzenia. Publikacja po digescie pozostaje osobnym, ręcznie uruchamianym workflowem.
+- Dla istniejącej kopii zaktualizuj bazę razem z używanymi dodatkami. Błędna konfiguracja kończy weryfikację błędem.
+
+| Zmiana | Dodatkowe kontrole na PR | Obrazy |
 | --- | --- | --- |
-| Dokumentacja i ADR poza ścieżką budowania | Wystarcza wspólna bramka. | Bez obrazu wynikającego wyłącznie z tej zmiany. |
-| Frontend, routing lub wspólna biblioteka UI | Testy dotkniętych komponentów i scenariusze Playwright na zbudowanej aplikacji. | Build strony lub obrazu, który ją dostarcza. |
-| API, uprawnienia, płatności, zadania lub webhooki | Testy integracyjne dotkniętych usług i kontraktów. | Obrazy usług i workerów korzystających ze zmienionego kodu. |
-| Dockerfile, Compose, pliki lock lub zależności współdzielone | Build i smoke test wszystkich obrazów korzystających z tych plików. | Publikacja po digescie zgodnie z polityką projektu. |
-| Schemat bazy, migracje, skrypty backupu | Migracja na testowej bazie i odtworzenie syntetycznej kopii z asercjami. | Kontrola gotowości wersji i zgodności migracji. |
-| Workflowy, konfiguracja wspólna lub niepełny diff | Pełny zestaw kontroli istotnych dla projektu. | Wszystkie obrazy objęte zmianą. Przy nieznanym zakresie sprawdź wszystkie. |
+| Dokumentacja i ADR poza ścieżką budowania | Wspólna bramka wystarcza. | Brak. |
+| Frontend, routing lub wspólna biblioteka UI | Scenariusze Playwright, zależnie od reguł także integracje. | Obrazy korzystające ze zmienionych plików. |
+| API, uprawnienia, płatności, zadania lub webhooki | Testy integracyjne dotkniętych usług i kontraktów oraz scenariusze przeglądarkowe, jeśli obejmują zmianę. | Obrazy usług i workerów korzystających ze zmienionego kodu. |
+| Schemat bazy i migracje | Testy integracyjne i odtworzenie syntetycznej kopii z asercjami. | Obrazy korzystające ze zmienionego schematu. |
+| Workflowy, konfiguracja wspólna lub niepełny diff | Wszystkie wdrożone dodatki. | Wszystkie skonfigurowane obrazy. |
 
-Nocne i harmonogramowe kontrole mogą uzupełniać ścieżkę PR. Gdy konkretny test jest wymagany do uznania `main` za zielony, jego czas wchodzi do celu 10 minut.
+Dodatki używają `ci-impact.yml` i obsługują `workflow_call`. Jeżeli zielone `main` ma czekać na dany dodatek, wywołaj go jako job z `ci.yml`, np. `uses: ./.github/workflows/docker-smoke.yml`. Usuń wtedy powielający się trigger dla tego samego zdarzenia. W ten sposób pomiar 10 minut obejmie także wybrane cięższe kontrole.
 
 ## Dodatki
 
 | Katalog | Kiedy wybrać | Co dopasować |
 | --- | --- | --- |
 | `templates/playwright` | Przeglądarkowe E2E jako reusable workflow dla wariantów Node. | Dodaj Playwright jako zależność głównego pakietu i skonfiguruj Chromium, raport HTML oraz start aplikacji w `playwright.config.*`. Przy kilku wywołaniach podaj odrębne `artifact-suffix` i, jeśli potrzeba, różne `project`. Opcjonalny skrypt `.ci/playwright-cleanup` musi być wykonywalny. |
+| `templates/integration` | Dodatkowe testy integracyjne wskazane przez klasyfikator. | Dodaj `.ci/test-integration.sh` uruchamiający właściwe testy i potrzebne usługi testowe dla projektu. |
 | `templates/pages` | Publikacja statycznej strony z przetestowanego artefaktu dla wariantów Node. | Ustaw GitHub Actions jako źródło Pages i skonfiguruj środowisko `github-pages`. Skrypt `build` ma utworzyć `dist/` i zweryfikować gotowe wyjście, np. uruchamiając na nim smoke test. Dostosuj ścieżkę i gałąź dla innego układu. |
 | `templates/container` | Ręczne publikowanie obrazów z gałęzi domyślnej do GHCR. | Dodaj `Dockerfile` i `.dockerignore` oraz sprawdź uprawnienia pakietu. Artifact `image-ref` podaje pełne `image@sha256:…` dla osobnego wdrożenia. Workflow uruchamia weryfikację przed publikacją obrazu. |
-| `templates/docker-smoke` | Zbudowanie obrazu i sprawdzenie gotowości na PR, po zmianie `main` i ręcznie. | Ustaw `SMOKE_PORT` i `SMOKE_PATH` w workflow. Aplikacja ma wystartować z testową konfiguracją i zwrócić HTTP 2xx. Skrypt wystawia port tylko na loopback i sprząta testowy kontener. Lokalnie uruchom `SMOKE_PORT=8080 SMOKE_PATH=/health bash .ci/docker-smoke.sh`. |
+| `templates/docker-smoke` | Zbudowanie obrazu i sprawdzenie gotowości na PR, po zmianie `main` i ręcznie. | Ustaw obrazy, port i ścieżkę gotowości w `.github/ci-images.json`. Aplikacja ma wystartować z testową konfiguracją i zwrócić HTTP 2xx. Skrypt wystawia port tylko na loopback i sprząta testowy kontener. Lokalnie uruchom `SMOKE_PORT=8080 SMOKE_PATH=/health bash .ci/docker-smoke.sh`. |
 | `templates/backup-restore` | Próbne odtworzenie kopii PostgreSQL na PR, ręcznie i we wtorki o 03:29 UTC. | Dopasuj `POSTGRES_IMAGE` do wersji projektu oraz rozszerz `.ci/backup-seed.sql` i `.ci/backup-verify.sql` o syntetyczne dane i asercje projektu. Domyślnie workflow uruchamia `pg_dump` i `pg_restore` w dwóch świeżych kontenerach bez sieci. Lokalnie uruchom `bash .ci/backup-restore.sh`. |
 
 Próba odtworzenia potwierdza odczyt danych z testowej kopii. Harmonogram, retencja, dostęp do magazynu i odtworzenie rzeczywistej kopii należą do procedury operacyjnej projektu.
@@ -70,4 +75,4 @@ Dla własnego projektu skopiuj wybrane pliki. Aktualizacja katalogu szablonów w
 
 ## Weryfikacja katalogu
 
-Wymaga Node 26, Corepacka, PHP 8.5, Composer 2, Git, Python 3, `actionlint`, Dockera i `curl`. Polecenie `./.codex/verify` sprawdza workflow katalogu, testuje hook Stop i składa trzy warianty wraz z pasującymi dodatkami w tymczasowych repozytoriach. Warianty przechodzą instalację z lockfile’a oraz sprawdzenia poprawnej i błędnej konfiguracji. Testy dodatków uruchamiają obraz HTTP i odtwarzają dane w dwóch kontenerach PostgreSQL. Publikacja Pages i obrazów wymaga osobnego testu w repozytorium konsumenta.
+Wymaga Node 26, Corepacka, PHP 8.5, Composer 2, Git, Python 3, `actionlint`, Dockera i `curl`. Polecenie `./.codex/verify` sprawdza workflow katalogu, testuje hook Stop i składa trzy warianty wraz z pasującymi dodatkami w tymczasowych repozytoriach. Warianty przechodzą instalację z lockfile’a oraz sprawdzenia poprawnej i błędnej konfiguracji. Testy klasyfikatora używają rzeczywistych commitów Git i sprawdzają wyjścia dla workflowów. Testy dodatków uruchamiają obraz HTTP z wybranego kontekstu i odtwarzają dane w dwóch kontenerach PostgreSQL. Publikacja Pages i obrazów wymaga osobnego testu w repozytorium konsumenta.

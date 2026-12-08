@@ -1,0 +1,8 @@
+{
+  "documentation": ["docs/", "README.md", "CHANGELOG.md", "CONTRIBUTING.md"],
+  "rules": [
+    {"paths": ["frontend/", "web/", "app/", "public/", "playwright.config.ts"], "checks": ["playwright"]},
+    {"paths": ["backend/", "api/", "worker/", "tests/integration/"], "checks": ["integration", "playwright"]},
+    {"paths": ["db/migrations/", "database/migrations/", "prisma/"], "checks": ["integration", "backup", "playwright"]}
+  ]
+}

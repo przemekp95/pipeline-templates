@@ -4,15 +4,27 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  workflow_call:
 permissions:
   contents: read
 jobs:
+  impact:
+    uses: ./.github/workflows/ci-impact.yml
   docker-smoke:
+    needs: impact
+    if: needs.impact.outputs.images != '[]'
+    name: Smoke test ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.impact.outputs.images) }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
-      SMOKE_PORT: '8080'
-      SMOKE_PATH: /health
+      SMOKE_PORT: ${{ matrix.port }}
+      SMOKE_PATH: ${{ matrix.health_path }}
+      SMOKE_CONTEXT: ./${{ matrix.context }}
+      SMOKE_DOCKERFILE: ./${{ matrix.dockerfile }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:

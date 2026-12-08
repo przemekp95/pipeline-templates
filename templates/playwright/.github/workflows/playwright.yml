@@ -2,8 +2,13 @@ name: Playwright
 on:
   pull_request:
   workflow_dispatch:
+  workflow_call:
 permissions:
   contents: read
 jobs:
+  impact:
+    uses: ./.github/workflows/ci-impact.yml
   e2e:
+    needs: impact
+    if: needs.impact.outputs.playwright == 'true'
     uses: ./.github/workflows/e2e-browser.yml
