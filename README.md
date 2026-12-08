@@ -27,6 +27,23 @@ Warianty npm, pnpm i Composer uruchamiają przez `./.codex/verify` ten sam zesta
 
 Brak wymaganego skryptu lub wynik inny niż zero przerywa weryfikację. Istniejące projekty mogą podpiąć dotychczasowe polecenia pod wymagane nazwy i przenieść swój indeks ADR do `docs/adr/`. Audyt korzysta ze skonfigurowanego rejestru pakietów lub źródła komunikatów bezpieczeństwa. Projekty hybrydowe, np. Laravel z osobnym lockfile’em Node, mogą dołączyć drugi audyt w `.codex/audit-dependencies`. Bramka sprawdza strukturę ADR. Potrzebę sporządzenia i jakość decyzji ocenia się w review.
 
+## Presety lokalne
+
+Po instalacji zależności używaj tych samych nazw w każdym wariancie.
+
+| Polecenie | Zakres |
+| --- | --- |
+| `./.codex/check quick` | Lint, formatowanie i typy w wariantach startowych. Projekt wpisuje swój szybki zestaw w `.codex/check-presets.json`. |
+| `./.codex/check plan` | Pokazuje pliki, wybrane kontrole, obrazy oraz polecenia lokalne jako JSON. |
+| `./.codex/check changed` | Uruchamia szybki zestaw i lokalne testy wybrane przez ten sam klasyfikator, którego używa CI. Dla pełnego zakresu uruchamia bramkę i pozostałe skonfigurowane testy lokalne. |
+| `./.codex/check full` | Uruchamia kanoniczną bramkę `./.codex/verify`. |
+
+`plan` i `changed` liczą różnicę od wspólnego przodka z lokalnym `origin/main` i uwzględniają bieżące pliki robocze, w tym pliki nieśledzone i nieignorowane. Odśwież ref przez `git fetch origin`, jeśli chcesz porównać zmiany z aktualną bazą. Użyj `--base origin/dev` dla PR kierowanego na `dev`. Brak wspólnej historii wybiera pełny zestaw.
+
+W `checks` przypisz polecenia do wybranych przez projekt kontroli `playwright`, `integration` i `backup`. Nazwa `playwright` oznacza tu kategorię przeglądarkową i może uruchamiać narzędzie używane w projekcie. Pole `full_covers` zawiera kategorie wykonywane przez kanoniczną bramkę. Dzięki temu `changed` w pełnym zakresie uruchamia je raz. Własne presety dodaj w `presets`. Każde polecenie to tablica argumentów, np. `["npm", "run", "test:e2e"]`. Lista obrazów jest informacją o wyborze CI. Lokalne kontrole obrazów są możliwe jako jawnie skonfigurowane polecenia.
+
+Do `package.json` możesz dodać aliasy `"check:quick": "./.codex/check quick"` i `"check:changed": "./.codex/check changed"`. Dla `composer.json` użyj tych samych wartości w `scripts`. W repozytoriach z produkcją warto dodać `release-check` tylko do odczytu. Powinien wiązać wynik workflowu oraz gotowość artefaktu lub wdrożenia z konkretnym SHA. Właściwe uprawnienia do wdrożenia i kontrola 10 minut pozostają w procesie CI/CD.
+
 ## Od otwarcia PR do zielonego main
 
 Celem jest **najwyżej 10 minut od otwarcia PR do zakończenia wymaganych kontroli dla commita po scaleniu na `main`**. Do czasu wlicza się oczekiwanie na runnera, review, scalenie, CI na `main` i ponowne próby. Limit `timeout-minutes` dotyczy pojedynczego joba.

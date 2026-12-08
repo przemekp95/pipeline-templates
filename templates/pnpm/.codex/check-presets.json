@@ -1,0 +1,7 @@
+{
+  "quick": [
+    ["corepack", "pnpm", "run", "lint"],
+    ["corepack", "pnpm", "run", "format:check"],
+    ["corepack", "pnpm", "run", "typecheck"]
+  ]
+}
