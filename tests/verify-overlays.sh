@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+catalog_root="$PWD"
 fixture="$1/docker"
 mkdir -p "$fixture"
 cp -R templates/docker-smoke/. templates/backup-restore/. "$fixture/"
@@ -26,3 +27,28 @@ if bash .ci/backup-restore.sh > backup-restore.log 2>&1; then
     exit 1
 fi
 grep -F 'Restored fixture data did not match' backup-restore.log
+
+cp "$catalog_root/templates/production/.ci/deliver-production.sh" .ci/
+cat > .ci/deploy-production.sh <<'DEPLOY'
+set -eu
+printf '%s\n%s\n' "$1" "$2" > deployed
+DEPLOY
+cat > .ci/verify-production.sh <<'VERIFY'
+set -eu
+printf '%s\n' "${OBSERVED_REVISION:-$1}"
+VERIFY
+PRODUCTION_IMAGE="ghcr.io/example/app@sha256:$(printf '%064d' 1)"
+GITHUB_SHA="$(printf '%040d' 1)"
+export PRODUCTION_IMAGE GITHUB_SHA
+bash .ci/deliver-production.sh
+printf '%s\n%s\n' "$PRODUCTION_IMAGE" "$GITHUB_SHA" | diff -u - deployed
+if OBSERVED_REVISION="$(printf '%040d' 2)" bash .ci/deliver-production.sh > production-mismatch.log 2>&1; then
+    echo "Production accepted a healthy service on the wrong revision." >&2
+    exit 1
+fi
+grep -F 'did not report the expected revision' production-mismatch.log
+if PRODUCTION_IMAGE=ghcr.io/example/app:latest bash .ci/deliver-production.sh > production-tag.log 2>&1; then
+    echo "Production accepted a mutable tag." >&2
+    exit 1
+fi
+grep -F 'Expected an immutable image reference' production-tag.log

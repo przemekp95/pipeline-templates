@@ -1,0 +1,34 @@
+name: Deploy tested image to production
+on:
+  workflow_call:
+    inputs:
+      image:
+        description: Immutable reference of the exact image tested for this revision.
+        type: string
+        required: true
+permissions:
+  contents: read
+jobs:
+  deploy:
+    if: github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: production
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Require this commit to be current on the default branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          current=$(gh api --method GET "repos/$GITHUB_REPOSITORY/commits" -f sha="$DEFAULT_BRANCH" -f per_page=1 --jq '.[0].sha')
+          test "$current" = "$GITHUB_SHA"
+      - name: Deploy exact image and verify production revision
+        env:
+          PRODUCTION_IMAGE: ${{ inputs.image }}
+        run: bash .ci/deliver-production.sh
