@@ -1,0 +1,17 @@
+name: PostgreSQL backup restore test
+on:
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: '29 3 * * 2'
+permissions:
+  contents: read
+jobs:
+  backup-restore:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - run: bash .ci/backup-restore.sh

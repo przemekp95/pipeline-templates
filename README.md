@@ -1,37 +1,43 @@
 # Szablony CI/CD dla GitHub Actions
 
-Prywatny katalog plików startowych do przenoszenia do projektów. Każdy projekt wybiera swoją wersję Node, utrzymuje lockfile i dobiera narzędzia do wspólnej bramki jakości. Pliki zaadaptowane do projektu trafiają do jego repozytorium i są wersjonowane razem z nim.
+Prywatny katalog plików startowych do przenoszenia do projektów. Każdy projekt wybiera wersję swojego środowiska, utrzymuje lockfile i dobiera narzędzia do wspólnej bramki jakości. Pliki zaadaptowane do projektu trafiają do jego repozytorium i są wersjonowane razem z nim.
 
 ## Podstawowe CI
 
-1. W przeznaczonej do pracy gałęzi dodaj pliki z `templates/base` i wybierz **jeden** wariant, `templates/npm` albo `templates/pnpm`. Scal istniejące workflowy i hooki ręcznie. Zachowaj uprawnienie wykonania `.codex/verify`.
-2. Ustaw w `.nvmrc` wspólny runtime lokalny i CI. Przykład używa Node 26 LTS. Jeśli utrzymujesz obrazy Docker, dopasuj do tej samej wersji głównej ich etapy budowania i uruchamiania. W wariancie pnpm zadeklaruj dokładną wersję w polu `packageManager` i zainstaluj lokalnie Corepack zgodny z Node. Przykład używa `npm install --global corepack@0.37.0`.
-3. Zdefiniuj w `package.json` pięć skryptów wymaganych przez bramkę jakości. Zatwierdź `package-lock.json` dla npm albo `pnpm-lock.yaml` dla pnpm.
-4. Uruchom `.codex/verify` po instalacji zależności i sprawdź wynik joba `verify` na PR. Jeśli projekt używa Codexa, sprawdź też aktywację i blokowanie jego hooka Stop w zaufanej konfiguracji. Wymaganą kontrolę GitHuba ustaw zgodnie z polityką danego projektu.
+1. Skopiuj pliki z `templates/base` i wybierz **jeden** wariant, `templates/npm`, `templates/pnpm` albo `templates/composer`. Scal istniejące workflowy i hooki ręcznie. Zachowaj uprawnienia wykonania skryptów w `.codex/`.
+2. Ustaw wspólną wersję dla developmentu i CI w `.nvmrc` albo `.php-version`. Warianty Node zaczynają od Node 26, a Composer od PHP 8.5. Dopasuj ewentualne obrazy Docker oraz rozszerzenia PHP. Dla pnpm zadeklaruj dokładną wersję w polu `packageManager` i zainstaluj lokalnie Corepack zgodny z Node. Przykład używa `npm install --global corepack@0.37.0`.
+3. Zdefiniuj pięć skryptów wymaganych przez bramkę jakości w sekcji `scripts` pliku `package.json` lub `composer.json`. Zatwierdź odpowiedni lockfile i zainstaluj zależności przez `npm ci`, `corepack pnpm install --frozen-lockfile` lub `composer install`.
+4. Lokalnie zainstaluj Python 3 i `actionlint` (wzorzec CI używa `go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.11`). Uruchom `./.codex/verify` i sprawdź wynik joba `verify` na PR. Jeśli projekt używa Codexa, sprawdź też aktywację i blokowanie jego hooka Stop w zaufanej konfiguracji. Wymaganą kontrolę GitHuba ustaw zgodnie z polityką projektu.
 5. Dopasuj gałąź domyślną, runner, wymagane zależności systemowe oraz limity czasu. Wersje akcji zewnętrznych aktualizuj świadomie po sprawdzeniu SHA w ich repozytoriach.
 
 ## Wspólna bramka jakości
 
-Szablony npm i pnpm uruchamiają przez `./.codex/verify` ten sam zestaw kontroli. Każdy projekt przypisuje właściwe dla siebie narzędzia do nazw skryptów.
+Warianty npm, pnpm i Composer uruchamiają przez `./.codex/verify` ten sam zestaw kontroli. Każdy projekt przypisuje właściwe narzędzia do nazw skryptów.
 
 | Kontrola | Skrypt lub wejście |
 | --- | --- |
+| Składnia i semantyka workflowów GitHub Actions | `actionlint` sprawdza pliki w `.github/workflows/`. |
+| Audyt zależności | `npm audit`, `pnpm audit` albo `composer audit --locked`. Kontrola obejmuje też zależności deweloperskie i kończy bramkę przy niezerowym wyniku audytu. |
 | Struktura ADR | Pliki Markdown w `docs/adr/`. Obowiązują zasady z `docs/adr/README.md`. |
-| Lint kodu | `lint`, np. ESLint albo Biome. |
-| Formatowanie | `format:check`, np. Prettier, Biome albo wbudowana kontrola frameworka. |
-| Sprawdzenie typów | `typecheck`, np. `tsc --noEmit` albo kontrola typów frameworka. |
-| Testy | `test`, np. Vitest, Jest lub `node --test`. |
-| Build | `build`, np. komenda budowania aplikacji we właściwym frameworku. |
+| Lint kodu | `lint`, np. ESLint, Biome albo lint składni PHP. |
+| Formatowanie | `format:check`, np. Prettier, Biome albo Pint w trybie kontroli. |
+| Sprawdzenie typów | `typecheck`, np. `tsc --noEmit` albo PHPStan. |
+| Testy | `test`, np. Vitest, `node --test` albo PHPUnit. |
+| Build | `build`, np. komenda budowania aplikacji, pakowania biblioteki lub sprawdzenia jej publicznego autoloadingu. |
 
-Brak wymaganego skryptu lub wynik inny niż zero przerywa weryfikację. Istniejące projekty mogą podpiąć dotychczasowe polecenia pod wymagane nazwy i przenieść swój indeks ADR do `docs/adr/`. Bramka sprawdza strukturę ADR. Potrzebę sporządzenia i jakość decyzji ocenia się w review.
+Brak wymaganego skryptu lub wynik inny niż zero przerywa weryfikację. Istniejące projekty mogą podpiąć dotychczasowe polecenia pod wymagane nazwy i przenieść swój indeks ADR do `docs/adr/`. Audyt korzysta ze skonfigurowanego rejestru pakietów lub źródła komunikatów bezpieczeństwa. Projekty hybrydowe, np. Laravel z osobnym lockfile’em Node, mogą dołączyć drugi audyt w `.codex/audit-dependencies`. Bramka sprawdza strukturę ADR. Potrzebę sporządzenia i jakość decyzji ocenia się w review.
 
 ## Dodatki
 
 | Katalog | Kiedy wybrać | Co dopasować |
 | --- | --- | --- |
-| `templates/playwright` | Przeglądarkowe E2E jako reusable workflow. | Dodaj Playwright jako zależność głównego pakietu i skonfiguruj Chromium, raport HTML oraz start aplikacji w `playwright.config.*`. Przy kilku wywołaniach podaj odrębne `artifact-suffix` i, jeśli potrzeba, różne `project`. Opcjonalny skrypt `.ci/playwright-cleanup` musi być wykonywalny. |
-| `templates/pages` | Publikacja statycznej strony z przetestowanego artefaktu. | Ustaw GitHub Actions jako źródło Pages i skonfiguruj środowisko `github-pages`. Skrypt `build` ma utworzyć `dist/` i zweryfikować gotowe wyjście, np. uruchamiając na nim smoke test. Dostosuj ścieżkę i gałąź dla innego układu. |
+| `templates/playwright` | Przeglądarkowe E2E jako reusable workflow dla wariantów Node. | Dodaj Playwright jako zależność głównego pakietu i skonfiguruj Chromium, raport HTML oraz start aplikacji w `playwright.config.*`. Przy kilku wywołaniach podaj odrębne `artifact-suffix` i, jeśli potrzeba, różne `project`. Opcjonalny skrypt `.ci/playwright-cleanup` musi być wykonywalny. |
+| `templates/pages` | Publikacja statycznej strony z przetestowanego artefaktu dla wariantów Node. | Ustaw GitHub Actions jako źródło Pages i skonfiguruj środowisko `github-pages`. Skrypt `build` ma utworzyć `dist/` i zweryfikować gotowe wyjście, np. uruchamiając na nim smoke test. Dostosuj ścieżkę i gałąź dla innego układu. |
 | `templates/container` | Ręczne publikowanie obrazów z gałęzi domyślnej do GHCR. | Dodaj `Dockerfile` i `.dockerignore` oraz sprawdź uprawnienia pakietu. Artifact `image-ref` podaje pełne `image@sha256:…` dla osobnego wdrożenia. Workflow uruchamia weryfikację przed publikacją obrazu. |
+| `templates/docker-smoke` | Zbudowanie obrazu i sprawdzenie gotowości na PR, po zmianie `main` i ręcznie. | Ustaw `SMOKE_PORT` i `SMOKE_PATH` w workflow. Aplikacja ma wystartować z testową konfiguracją i zwrócić HTTP 2xx. Skrypt wystawia port tylko na loopback i sprząta testowy kontener. Lokalnie uruchom `SMOKE_PORT=8080 SMOKE_PATH=/health bash .ci/docker-smoke.sh`. |
+| `templates/backup-restore` | Próbne odtworzenie kopii PostgreSQL na PR, ręcznie i we wtorki o 03:29 UTC. | Dopasuj `POSTGRES_IMAGE` do wersji projektu oraz rozszerz `.ci/backup-seed.sql` i `.ci/backup-verify.sql` o syntetyczne dane i asercje projektu. Domyślnie workflow uruchamia `pg_dump` i `pg_restore` w dwóch świeżych kontenerach bez sieci. Lokalnie uruchom `bash .ci/backup-restore.sh`. |
+
+Próba odtworzenia potwierdza odczyt danych z testowej kopii. Harmonogram, retencja, dostęp do magazynu i odtworzenie rzeczywistej kopii należą do procedury operacyjnej projektu.
 
 Pipeline wdrożenia projektu powinien pobrać dokładny digest, sprawdzić gotowość uruchomionej wersji i stosować zasady danego środowiska. Wzorce odzwierciedlają wspólną bramkę z `wizytowka`, Pages z `italy`, publikację obrazów po digescie z `casnnext` oraz reuse E2E z części IT PP Solutions.
 
@@ -41,4 +47,4 @@ Dla własnego projektu skopiuj wybrane pliki. Aktualizacja katalogu szablonów w
 
 ## Weryfikacja katalogu
 
-Wymaga Node 26, Corepacka, Git, Python 3 i `actionlint`. Polecenie `./.codex/verify` sprawdza workflow katalogu, testuje hook Stop i składa oba warianty wraz z dodatkami w tymczasowych repozytoriach. Warianty przechodzą rzeczywistą instalację z lockfile i wspólną bramkę oraz testy odrzucania błędnej konfiguracji. Opcjonalne workflowy są sprawdzane statycznie. Publikacja Pages i obrazów wymaga osobnego testu w repozytorium konsumenta.
+Wymaga Node 26, Corepacka, PHP 8.5, Composer 2, Git, Python 3, `actionlint`, Dockera i `curl`. Polecenie `./.codex/verify` sprawdza workflow katalogu, testuje hook Stop i składa trzy warianty wraz z pasującymi dodatkami w tymczasowych repozytoriach. Warianty przechodzą instalację z lockfile’a oraz sprawdzenia poprawnej i błędnej konfiguracji. Testy dodatków uruchamiają obraz HTTP i odtwarzają dane w dwóch kontenerach PostgreSQL. Publikacja Pages i obrazów wymaga osobnego testu w repozytorium konsumenta.

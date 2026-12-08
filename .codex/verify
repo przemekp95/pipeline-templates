@@ -9,29 +9,54 @@ fixture_root=$(mktemp -d)
 trap 'rm -rf -- "$fixture_root"' EXIT
 node -e 'if (process.versions.node.split(".")[0] !== "26") process.exit(1)'
 printf '%s\n' lint format:check typecheck test build > "$fixture_root/expected-checks"
-for manager in npm pnpm; do
+for manager in npm pnpm composer; do
     fixture="$fixture_root/$manager"
     mkdir -p "$fixture"
-    for layer in base "$manager" playwright pages container; do
+    for layer in base "$manager" container docker-smoke backup-restore; do
         cp -R "templates/$layer/." "$fixture/"
     done
+    if [ "$manager" != composer ]; then
+        cp -R templates/playwright/. templates/pages/. "$fixture/"
+    fi
     (
         cd "$fixture"
         git init -q
-        package_manager=$(if [ "$manager" = npm ]; then printf 'npm@%s' "$(npm --version)"; else printf '%s' 'pnpm@9.12.2'; fi)
-        node - "$package_manager" <<'JS'
+        if [ "$manager" = composer ]; then
+            cat > composer.json <<'JSON'
+{
+    "name": "template/smoke",
+    "description": "Composer smoke fixture",
+    "license": "MIT",
+    "scripts": {
+        "lint": "@php record-step.php lint",
+        "format:check": "@php record-step.php format:check",
+        "typecheck": "@php record-step.php typecheck",
+        "test": "@php record-step.php test",
+        "build": "@php record-step.php build"
+    }
+}
+JSON
+            cat > record-step.php <<'PHP'
+<?php
+file_put_contents('ran-checks', $argv[1] . PHP_EOL, FILE_APPEND);
+exit($argv[1] === getenv('FAILING_CHECK') ? 1 : 0);
+PHP
+        else
+            package_manager=$(if [ "$manager" = npm ]; then printf 'npm@%s' "$(npm --version)"; else printf '%s' 'pnpm@9.12.2'; fi)
+            node - "$package_manager" <<'JS'
 const { writeFileSync } = require('node:fs');
 const checks = ['lint', 'format:check', 'typecheck', 'test', 'build'];
 const scripts = Object.fromEntries(checks.map(check => [check, 'node record-step.cjs ' + check]));
 const manifest = { name: 'ci-starter-smoke', version: '1.0.0', private: true, packageManager: process.argv[2], scripts };
 writeFileSync('package.json', JSON.stringify(manifest) + '\n');
 JS
-        cat > record-step.cjs <<'JS'
+            cat > record-step.cjs <<'JS'
 const { appendFileSync } = require('node:fs');
 const check = process.argv[2];
 appendFileSync('ran-checks', check + '\n');
 if (check === process.env.FAILING_CHECK) process.exit(1);
 JS
+        fi
         mkdir -p docs/adr
         cat > docs/adr/0001-example.md <<'ADR'
 # 0001. Example decision
@@ -59,8 +84,11 @@ ADR
                 corepack pnpm install --lockfile-only --offline
                 corepack pnpm install --frozen-lockfile --offline
                 ;;
+            composer)
+                composer update --no-install --no-interaction
+                composer install --no-interaction
+                ;;
         esac
-        actionlint
         ./.codex/verify
         diff -u "$fixture_root/expected-checks" ran-checks
 
@@ -86,7 +114,29 @@ ADR
         grep -F 'missing section ## Decision' incomplete-adr.log
         rm docs/adr/0002-incomplete.md
 
-        npm pkg delete scripts.format:check
+        printf '%s\n' 'jobs: []' > .github/workflows/invalid.yml
+        if ./.codex/verify > invalid-workflow.log 2>&1; then
+            echo "An invalid workflow passed verification ($manager)." >&2
+            exit 1
+        fi
+        grep -F 'invalid.yml' invalid-workflow.log
+        rm .github/workflows/invalid.yml
+
+        mv .codex/audit-dependencies .codex/audit-dependencies.real
+        printf '%s\n' '#!/bin/sh' 'echo "audit rejected"' 'exit 1' > .codex/audit-dependencies
+        chmod +x .codex/audit-dependencies
+        if ./.codex/verify > failed-audit.log 2>&1; then
+            echo "A failed dependency audit passed verification ($manager)." >&2
+            exit 1
+        fi
+        grep -F 'audit rejected' failed-audit.log
+        mv .codex/audit-dependencies.real .codex/audit-dependencies
+
+        if [ "$manager" = composer ]; then
+            sed -i '/"format:check":/d' composer.json
+        else
+            npm pkg delete scripts.format:check
+        fi
         if ./.codex/verify > missing-check.log 2>&1; then
             echo "A missing formatting check passed verification ($manager)." >&2
             exit 1
@@ -95,3 +145,5 @@ ADR
         printf '%s: shared checks and failure cases passed.\n' "$manager"
     )
 done
+
+bash tests/verify-overlays.sh "$fixture_root"
