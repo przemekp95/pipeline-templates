@@ -13,7 +13,7 @@ const pull = {
   base: { ref: 'main', repo: { full_name: 'example/project' } },
 };
 
-async function execute({ pulls = [pull], finishedAt = '2026-12-08T12:10:00Z', conclusion = 'success' } = {}) {
+async function execute({ pulls = [pull], finishedAt = '2026-12-08T12:10:00Z', conclusion = 'success', productionJobs = [], jobs } = {}) {
   const summaries = [];
   const warnings = [];
   const github = {
@@ -24,7 +24,7 @@ async function execute({ pulls = [pull], finishedAt = '2026-12-08T12:10:00Z', co
       }
       assert.equal(endpoint, 'GET /repos/{owner}/{repo}/actions/runs/{run_id}/attempts/{attempt_number}/jobs');
       assert.deepEqual(params, { ...repo, run_id: 101, attempt_number: 2 });
-      return [
+      return jobs ?? [
         { conclusion: 'success', completed_at: finishedAt },
         { conclusion: 'success', completed_at: '2026-12-08T12:08:00Z' },
         { conclusion: 'skipped', completed_at: '2026-12-08T12:15:00Z' },
@@ -35,7 +35,7 @@ async function execute({ pulls = [pull], finishedAt = '2026-12-08T12:10:00Z', co
     summary: { addRaw(text) { summaries.push(text); return this; }, async write() {} },
     warning: message => warnings.push(message),
   };
-  await report({ github, core, context: { repo, payload: { workflow_run: { ...run, conclusion } } } });
+  await report({ github, core, productionJobs, context: { repo, payload: { workflow_run: { ...run, conclusion } } } });
   return { summary: summaries.join('\n'), warnings };
 }
 
@@ -65,5 +65,30 @@ test('skips commits without an exact merged PR on the same base', async () => {
 test('reports unsuccessful main CI without counting it as green', async () => {
   const { summary, warnings } = await execute({ conclusion: 'failure' });
   assert.match(summary, /has not reached green \(failure\)/);
+  assert.equal(warnings.length, 1);
+});
+
+test('uses the verified production endpoint as the delivery deadline when configured', async () => {
+  const { summary, warnings } = await execute({
+    productionJobs: ['production / deploy'],
+    jobs: [
+      { name: 'verify', conclusion: 'success', completed_at: '2026-12-08T12:09:00Z' },
+      { name: 'production / deploy', conclusion: 'success', completed_at: '2026-12-08T12:10:01Z' },
+    ],
+  });
+  assert.match(summary, /CI before production.*9m 00s/);
+  assert.match(summary, /Verified production.*10m 01s/);
+  assert.equal(warnings.length, 1);
+});
+
+test('flags skipped production instead of claiming deployed', async () => {
+  const { summary, warnings } = await execute({
+    productionJobs: ['production / deploy'],
+    jobs: [
+      { name: 'verify', conclusion: 'success', completed_at: '2026-12-08T12:09:00Z' },
+      { name: 'production / deploy', conclusion: 'skipped', completed_at: '2026-12-08T12:09:00Z' },
+    ],
+  });
+  assert.match(summary, /Production unavailable/);
   assert.equal(warnings.length, 1);
 });

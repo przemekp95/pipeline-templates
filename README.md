@@ -35,6 +35,30 @@ Workflow `PR to green timing` dodaje do GitHub Actions podsumowanie z czasem od 
 
 Po skopiowaniu bazy dopasuj nazwę workflowu i gałąź w `pr-main-timing.yml`. Domyślnie obserwowany jest workflow `CI` na `main`. Jeśli projekt ma kilka obowiązkowych workflowów po scaleniu, użyj jako źródła pomiaru jednego workflowu, który kończy się dopiero po wszystkich wymaganych kontrolach. Pomiar bazy obejmuje jedno uruchomienie CI dla danego commita.
 
+### Automatyczna produkcja
+
+Jeżeli repo wdraża po scaleniu automatycznie, celem jest **10 minut do potwierdzenia gotowości produkcji na tej samej rewizji**. Raport pokazuje osobno czas do zielonego CI i do potwierdzonej produkcji. Przy ręcznym wdrożeniu mierz CI i gotowość artefaktu, a ręczną publikację odnotuj osobno.
+
+Dodatek `templates/production` wywołuj jako ostatni job obserwowanego workflowu `CI`. Uruchamia się po pushu na domyślną gałąź, blokuje równoległe wdrożenia i porównuje gotową rewizję produkcji z zatwierdzonym SHA. W tym przykładzie joby `verify` i `tested-image` należą do projektu, a `tested-image` zwraca referencję przetestowanego obrazu.
+
+```yaml
+production:
+  needs: [verify, tested-image]
+  uses: ./.github/workflows/production.yml
+  with:
+    image: ${{ needs.tested-image.outputs.image-ref }}
+```
+
+Ustaw zmienną repozytorium `PR_TIMING_PRODUCTION_JOBS` na pełną nazwę joba widoczną w Actions, np. `production / deploy`. Kilka nazw rozdziel przecinkami, jeśli workflow ma alternatywne ścieżki wdrożenia. Gdy oczekiwany job się nie wykona albo weryfikacja produkcji zawiedzie, raport sygnalizuje brak potwierdzenia. Dopasuj środowisko `production`, uwierzytelnienie i dwa skrypty projektu. `.ci/deploy-production.sh` dostaje obraz i revision. `.ci/verify-production.sh` dostaje oczekiwany revision, sprawdza gotowość działającej usługi i wypisuje tylko rzeczywisty revision. W Pages odpowiednikiem jest wdrożenie zweryfikowanego statycznego artefaktu po pomyślnym CI.
+
+### Jak skracać ścieżkę krytyczną
+
+- Uruchamiaj niezależne joby na równoległych runnerach. Lint, testy jednostkowe, audyt, niezależne integracje i budowa artefaktu mogą działać jednocześnie, jeśli nie potrzebują nawzajem wyników. Ustawiaj `needs` tylko tam, gdzie job odbiera artefakt lub wymaga wyniku poprzedniego etapu.
+- Podziel długie testy przeglądarkowe lub integracyjne na shardy osobnych runnerów. Użyj jednego joba agregującego wyniki i raporty, tak jak dzielone kontrole w IT PP Solutions. Dla niezależnych obrazów użyj macierzy jak w dodatku Docker smoke. Uwzględnij faktyczną liczbę dostępnych runnerów i czas ich kolejki.
+- Buduj raz i promuj przetestowany artefakt. Pages publikuje przetestowany `dist`. Dla obrazów użyj tego samego digestu, który przeszedł kontrole na zgodnym drzewie źródeł. CASN sprawdza zgodność dowodu z PR z drzewem po scaleniu i wykonuje pełną ścieżkę, gdy brakuje zgodnego dowodu.
+- Cache zależności wiąż z lockfile’em, a warstwy obrazów z obrazem i platformą. Anuluj wyłącznie zastąpione przebiegi PR. Utrzymuj kolejkę wdrożeń produkcyjnych bez anulowania wdrożenia w toku.
+- Zmierz otwarcie PR → merge → koniec CI → gotowa produkcja. Analizuj czas oczekiwania na runnera i najdłuższy łańcuch zależności przed dalszym dzieleniem jobów.
+
 ### Dobór kontroli do zmiany
 
 Wspólna bramka jakości działa dla każdego PR i publikuje plan w podsumowaniu joba `verify`. Klasyfikator porównuje bazę PR z testowanym commitem, a na `push` używa poprzedniego i nowego commita. Przeniesienie pliku uwzględnia obie ścieżki.
@@ -62,6 +86,7 @@ Dodatki używają `ci-impact.yml` i obsługują `workflow_call`. Jeżeli zielone
 | `templates/integration` | Dodatkowe testy integracyjne wskazane przez klasyfikator. | Dodaj `.ci/test-integration.sh` uruchamiający właściwe testy i potrzebne usługi testowe dla projektu. |
 | `templates/pages` | Publikacja statycznej strony z przetestowanego artefaktu dla wariantów Node. | Ustaw GitHub Actions jako źródło Pages i skonfiguruj środowisko `github-pages`. Skrypt `build` ma utworzyć `dist/` i zweryfikować gotowe wyjście, np. uruchamiając na nim smoke test. Dostosuj ścieżkę i gałąź dla innego układu. |
 | `templates/container` | Ręczne publikowanie obrazów z gałęzi domyślnej do GHCR. | Dodaj `Dockerfile` i `.dockerignore` oraz sprawdź uprawnienia pakietu. Artifact `image-ref` podaje pełne `image@sha256:…` dla osobnego wdrożenia. Workflow uruchamia weryfikację przed publikacją obrazu. |
+| `templates/production` | Automatyczne wdrożenie przetestowanego obrazu po zielonych kontrolach. | Podłącz z `CI`, przekaż digest, dopasuj skrypty dostawcy, środowisko i nazwę joba dla raportu. |
 | `templates/docker-smoke` | Zbudowanie obrazu i sprawdzenie gotowości na PR, po zmianie `main` i ręcznie. | Ustaw obrazy, port i ścieżkę gotowości w `.github/ci-images.json`. Aplikacja ma wystartować z testową konfiguracją i zwrócić HTTP 2xx. Skrypt wystawia port tylko na loopback i sprząta testowy kontener. Lokalnie uruchom `SMOKE_PORT=8080 SMOKE_PATH=/health bash .ci/docker-smoke.sh`. |
 | `templates/backup-restore` | Próbne odtworzenie kopii PostgreSQL na PR, ręcznie i we wtorki o 03:29 UTC. | Dopasuj `POSTGRES_IMAGE` do wersji projektu oraz rozszerz `.ci/backup-seed.sql` i `.ci/backup-verify.sql` o syntetyczne dane i asercje projektu. Domyślnie workflow uruchamia `pg_dump` i `pg_restore` w dwóch świeżych kontenerach bez sieci. Lokalnie uruchom `bash .ci/backup-restore.sh`. |
 

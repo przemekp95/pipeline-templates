@@ -13,7 +13,7 @@ printf '%s\n' lint format:check typecheck test build > "$fixture_root/expected-c
 for manager in npm pnpm composer; do
     fixture="$fixture_root/$manager"
     mkdir -p "$fixture"
-    for layer in base "$manager" container docker-smoke backup-restore integration; do
+    for layer in base "$manager" container docker-smoke backup-restore integration production; do
         cp -R "templates/$layer/." "$fixture/"
     done
     if [ "$manager" != composer ]; then
