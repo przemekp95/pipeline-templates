@@ -157,12 +157,31 @@ Dodatki używają `ci-impact.yml` i obsługują `workflow_call`. Jeżeli zielone
 | `templates/container` | Ręczne publikowanie obrazów z gałęzi domyślnej do GHCR. | Dodaj `Dockerfile` i `.dockerignore` oraz sprawdź uprawnienia pakietu. Artifact `image-ref` podaje pełne `image@sha256:…` dla osobnego wdrożenia. Workflow uruchamia weryfikację przed publikacją obrazu. |
 | `templates/production` | Automatyczne wdrożenie przetestowanego obrazu po zielonych kontrolach. | Podłącz z `CI`, przekaż digest, dopasuj skrypty dostawcy, środowisko i nazwę joba dla raportu. |
 | `templates/production-bundle` | CD ze stagingiem, promocją zestawu digestów i publicznym smoke testem. | Podepnij bramkę dla tego samego SHA, trzy skrypty dostawcy i raport czasu koordynatora. |
+| `templates/npm-docker-prune` | Opcjonalny Dockerfile dla npm workspaces. Ogranicza manifesty i lockfile do aplikacji budowanej w obrazie oraz jej zależności. | Dopasuj nazwę workspace’u, pliki uruchomieniowe i port. Zobacz [sprawdzenie cache i smoke test](#dockerfile-z-turbo-prune-dla-npm). |
 | `templates/docker-smoke` | Zbudowanie obrazu i sprawdzenie gotowości na PR, po zmianie `main` i ręcznie. | Ustaw obrazy, port i ścieżkę gotowości w `.github/ci-images.json`. Aplikacja ma wystartować z testową konfiguracją i zwrócić HTTP 2xx. Skrypt wystawia port tylko na loopback i sprząta testowy kontener. Lokalnie uruchom `SMOKE_PORT=8080 SMOKE_PATH=/health bash .ci/docker-smoke.sh`. |
 | `templates/backup-restore` | Próbne odtworzenie kopii PostgreSQL na PR, ręcznie i we wtorki o 03:29 UTC. | Dopasuj `POSTGRES_IMAGE` do wersji projektu oraz rozszerz `.ci/backup-seed.sql` i `.ci/backup-verify.sql` o syntetyczne dane i asercje projektu. Domyślnie workflow uruchamia `pg_dump` i `pg_restore` w dwóch świeżych kontenerach bez sieci. Lokalnie uruchom `bash .ci/backup-restore.sh`. |
 
 Próba odtworzenia potwierdza odczyt danych z testowej kopii. Harmonogram, retencja, dostęp do magazynu i odtworzenie rzeczywistej kopii należą do procedury operacyjnej projektu.
 
 Pipeline wdrożenia projektu powinien pobrać dokładny digest, sprawdzić gotowość uruchomionej wersji i stosować zasady danego środowiska. Wzorce odzwierciedlają wspólną bramkę z `wizytowka`, Pages z `italy`, publikację obrazów po digescie z `casnnext` oraz reuse E2E z części IT PP Solutions.
+
+## Dockerfile z turbo prune dla npm
+
+Skopiuj pliki z `templates/npm-docker-prune` do katalogu głównego monorepo. Jeśli masz już reguły ignorowania, scal je z `Dockerfile.dockerignore`, który dla tego Dockerfile ma pierwszeństwo. Zachowaj `package-lock.json`. Przykład buduje `@example/web` w `apps/web`, uruchamia `apps/web/dist/server.cjs` i kopiuje współdzielone pakiety z `packages/`. Dopasuj te ścieżki, port i pliki potrzebne przy budowie oraz starcie. Aplikacja powinna nasłuchiwać na `0.0.0.0` i udostępniać endpoint gotowości. Sprawdź, czy `npm ci` akceptuje okrojony lockfile projektu, zwłaszcza gdy używasz `overrides` lub zależności `file:`. Reguły przykładu wykluczają `.npmrc`. Dane dostępu do prywatnego rejestru przekaż jako sekret BuildKit.
+
+**Cache.** Zbuduj obraz, zmień zależność w workspace spoza grafu aplikacji za pomocą npm i powtórz polecenie na tym samym builderze. W logu drugiego buildu oba kroki `npm ci` oraz `npm run build` powinny mieć status `CACHED`. Na świeżym runnerze taki wynik wymaga przywrócenia cache warstw.
+
+```bash
+docker build --progress=plain -t monorepo-web:local .
+```
+
+**Smoke test.** Po dołączeniu `templates/docker-smoke` użyj istniejącego skryptu. Dostosuj port oraz ścieżkę gotowości do projektu.
+
+```bash
+SMOKE_PORT=8080 SMOKE_PATH=/health bash .ci/docker-smoke.sh
+```
+
+[Turborepo, prune](https://turborepo.dev/docs/reference/prune) · [Docker, cache buildu](https://docs.docker.com/build/cache/optimize/)
 
 ## Kopia a współdzielenie
 

@@ -52,3 +52,51 @@ if PRODUCTION_IMAGE=ghcr.io/example/app:latest bash .ci/deliver-production.sh > 
     exit 1
 fi
 grep -F 'Expected an immutable image reference' production-tag.log
+
+fixture="$1/npm-monorepo"
+mkdir -p "$fixture"/{apps/{web,admin},packages/shared}
+cp -R "$catalog_root/templates/npm-docker-prune/." "$fixture/"
+cp -R "$catalog_root/templates/docker-smoke/.ci" "$fixture/"
+cd "$fixture"
+
+printf '{"name":"example-monorepo","private":true,"packageManager":"npm@%s","workspaces":["apps/*","packages/*"]}\n' "$(npm --version)" > package.json
+cat > apps/web/package.json <<'JSON'
+{
+  "name": "@example/web",
+  "version": "1.0.0",
+  "dependencies": {"@example/shared": "*"},
+  "scripts": {"build": "mkdir -p dist && cp server.cjs dist/server.cjs"}
+}
+JSON
+printf '{"name":"@example/admin","version":"1.0.0"}\n' > apps/admin/package.json
+printf '{"name":"@example/shared","version":"1.0.0","main":"index.cjs"}\n' > packages/shared/package.json
+printf "module.exports = 'ready';\n" > packages/shared/index.cjs
+cat > apps/web/server.cjs <<'JS'
+const assert = require('node:assert/strict');
+const { createServer } = require('node:http');
+const ready = require('@example/shared');
+assert.equal(process.getuid(), 1000);
+createServer((request, response) => {
+  response.writeHead(request.url === '/health' ? 200 : 404);
+  response.end(ready);
+}).listen(8080, '0.0.0.0');
+JS
+npm install --package-lock-only --ignore-scripts --offline
+SMOKE_PORT=8080 SMOKE_PATH=/health bash .ci/docker-smoke.sh
+
+old_lock=$(sha256sum package-lock.json)
+npm version 1.0.1 --workspace @example/admin --no-git-tag-version --ignore-scripts
+test "$old_lock" != "$(sha256sum package-lock.json)"
+if ! docker build --progress=plain . > rebuild.log 2>&1; then
+    cat rebuild.log >&2
+    exit 1
+fi
+for stage in '[build-dependencies ' '[production-dependencies ' '[build '; do
+    id=$(awk -v stage="$stage" 'index($0, stage) && /RUN .*npm / { print $1; exit }' rebuild.log)
+    if [[ -z "$id" ]] || ! grep -Fxq "$id CACHED" rebuild.log; then
+        echo "Expected a cache hit after changing @example/admin for $stage" >&2
+        cat rebuild.log >&2
+        exit 1
+    fi
+done
+printf 'npm Docker prune: readiness and three rebuild cache hits verified.\n'
