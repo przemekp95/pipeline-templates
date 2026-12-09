@@ -20,9 +20,11 @@ jobs:
           persist-credentials: false
       - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
+          INTEGRATION_BRANCH: ${{ vars.PR_TIMING_INTEGRATION_BRANCH }}
           PRODUCTION_JOBS: ${{ vars.PR_TIMING_PRODUCTION_JOBS }}
         with:
           script: |
             const report = require('./.github/scripts/report-pr-main.cjs');
             const productionJobs = (process.env.PRODUCTION_JOBS || '').split(',').map(name => name.trim()).filter(Boolean);
-            await report({ github, context, core, productionJobs });
+            const integrationBranch = process.env.INTEGRATION_BRANCH?.trim() || 'dev';
+            await report({ github, context, core, productionJobs, integrationBranch });

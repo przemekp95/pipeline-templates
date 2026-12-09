@@ -44,17 +44,27 @@ W `checks` przypisz polecenia do wybranych przez projekt kontroli `playwright`, 
 
 Do `package.json` możesz dodać aliasy `"check:quick": "./.codex/check quick"` i `"check:changed": "./.codex/check changed"`. Dla `composer.json` użyj tych samych wartości w `scripts`. W repozytoriach z produkcją warto dodać `release-check` tylko do odczytu. Powinien wiązać wynik workflowu oraz gotowość artefaktu lub wdrożenia z konkretnym SHA. Właściwe uprawnienia do wdrożenia i kontrola 10 minut pozostają w procesie CI/CD.
 
-## Od otwarcia PR do zielonego main
+## Od pierwszego PR do zielonego main
 
-Celem jest **najwyżej 10 minut od otwarcia PR do zakończenia wymaganych kontroli dla commita po scaleniu na `main`**. Do czasu wlicza się oczekiwanie na runnera, review, scalenie, CI na `main` i ponowne próby. Limit `timeout-minutes` dotyczy pojedynczego joba.
+Celem jest **poniżej 10 minut do zielonego `main`**, licząc od otwarcia
+najwcześniej otwartego PR-a do `dev`, którego zmiany weszły do wydania. Gdy
+repo scala PR-y bezpośrednio do `main`, czas startuje przy otwarciu tego PR-a.
+Do pomiaru wliczają się kolejki runnerów, review, ponowne próby, oba scalenia
+i CI na `main`. Limit `timeout-minutes` dotyczy pojedynczego joba.
 
-Workflow `PR to green timing` dodaje do GitHub Actions podsumowanie z czasem od otwarcia PR do scalenia oraz od scalenia do końca ostatniego uruchomionego joba. Przekroczenie celu daje adnotację ostrzegawczą. Nieudana weryfikacja jest raportowana jako brak zielonego wyniku. Push bez jednoznacznego powiązania z PR jest pomijany.
+Workflow `PR to green timing` wiąże PR-y do `dev` z commitami zawartymi
+w PR-ze wydaniowym, podaje numer pierwszego PR-a i czas do scalenia na
+`main` oraz do końca kontroli. Jeżeli repo używa innej gałęzi integracyjnej,
+ustaw `PR_TIMING_INTEGRATION_BRANCH`. Brak potwierdzonego pierwszego PR-a
+oznacza niepełny pomiar. Wynik od 10:00 daje ostrzeżenie, a nieudana
+weryfikacja jest raportowana jako brak zielonego wyniku. Push bez
+jednoznacznego powiązania z PR jest pomijany.
 
 Po skopiowaniu bazy dopasuj nazwę workflowu i gałąź w `pr-main-timing.yml`. Domyślnie obserwowany jest workflow `CI` na `main`. Jeśli projekt ma kilka obowiązkowych workflowów po scaleniu, użyj jako źródła pomiaru jednego workflowu, który kończy się dopiero po wszystkich wymaganych kontrolach. Pomiar bazy obejmuje jedno uruchomienie CI dla danego commita.
 
 ### Automatyczna produkcja
 
-Jeżeli repo wdraża po scaleniu automatycznie, celem jest **10 minut do potwierdzenia gotowości produkcji na tej samej rewizji**. Raport pokazuje osobno czas do zielonego CI i do potwierdzonej produkcji. Przy ręcznym wdrożeniu mierz CI i gotowość artefaktu, a ręczną publikację odnotuj osobno.
+Jeżeli repo wdraża po scaleniu automatycznie, w **mniej niż 10 minut od tego samego pierwszego PR-a** muszą zakończyć się zielone CI i produkcyjny smoke potwierdzający tę samą rewizję. Raport pokazuje czas do obu punktów. Przy ręcznym wdrożeniu mierz CI i gotowość artefaktu, a ręczną publikację odnotuj osobno.
 
 Dodatek `templates/production` wywołuj jako ostatni job obserwowanego workflowu `CI`. Uruchamia się po pushu na domyślną gałąź, blokuje równoległe wdrożenia i porównuje gotową rewizję produkcji z zatwierdzonym SHA. W tym przykładzie joby `verify` i `tested-image` należą do projektu, a `tested-image` zwraca referencję przetestowanego obrazu.
 
@@ -116,7 +126,7 @@ drugiej produkcyjnej ścieżki dla tego samego pushu.
 - Podziel długie testy przeglądarkowe lub integracyjne na shardy osobnych runnerów. Użyj jednego joba agregującego wyniki i raporty, tak jak dzielone kontrole w IT PP Solutions. Dla niezależnych obrazów użyj macierzy jak w dodatku Docker smoke. Uwzględnij faktyczną liczbę dostępnych runnerów i czas ich kolejki.
 - Buduj raz i promuj przetestowany artefakt. Pages publikuje przetestowany `dist`. Dla obrazów użyj tego samego digestu, który przeszedł kontrole na zgodnym drzewie źródeł. CASN sprawdza zgodność dowodu z PR z drzewem po scaleniu i wykonuje pełną ścieżkę, gdy brakuje zgodnego dowodu.
 - Cache zależności wiąż z lockfile’em, a warstwy obrazów z obrazem i platformą. Anuluj wyłącznie zastąpione przebiegi PR. Utrzymuj kolejkę wdrożeń produkcyjnych bez anulowania wdrożenia w toku.
-- Zmierz otwarcie PR → merge → koniec CI → gotowa produkcja. Analizuj czas oczekiwania na runnera i najdłuższy łańcuch zależności przed dalszym dzieleniem jobów.
+- Zmierz otwarcie pierwszego PR-a do `dev` → scalenie na `main` → koniec CI i gotowa produkcja. Analizuj czas oczekiwania na runnera i najdłuższy łańcuch zależności przed dalszym dzieleniem jobów.
 
 ### Dobór kontroli do zmiany
 
