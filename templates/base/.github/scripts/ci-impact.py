@@ -85,25 +85,28 @@ def changed_paths():
 
 def classify(changes, documentation, rules, images):
     def full(reason):
-        return {"scope": "full", "reason": reason, "checks": sorted(CHECKS),
+        return {"documentation": False, "scope": "full", "reason": reason, "checks": sorted(CHECKS),
                 "images": [entry for _, entry in images]}
 
-    if changes is None:
+    if not changes or not all(valid_path(path) for path in changes):
         return full("manual, scheduled, or unavailable diff")
+    docs_only = True
     checks = set()
     selected_images = set()
     for path in changes:
         if path.startswith(GLOBAL_PREFIXES) or GLOBAL_FILE.fullmatch(path.rsplit("/", 1)[-1]):
             return full("shared pipeline, dependency or container configuration")
         selected_rules = [required for patterns, required in rules if matches(path, patterns)]
-        if not selected_rules and matches(path, documentation):
+        if (not selected_rules and matches(path, documentation) and path.endswith(".md")
+                and not any(matches(path, patterns) for patterns, _ in images)):
             continue
         if not selected_rules:
             return full("unmapped paths")
+        docs_only = False
         checks.update(set().union(*selected_rules))
         selected_images.update(entry["name"] for patterns, entry in images if matches(path, patterns))
 
-    return {"scope": "targeted", "reason": "mapped paths", "checks": sorted(checks),
+    return {"documentation": docs_only, "scope": "targeted", "reason": "mapped paths", "checks": sorted(checks),
             "images": [entry for _, entry in images if entry["name"] in selected_images]}
 
 
@@ -113,6 +116,7 @@ def main():
     output_path = os.getenv("GITHUB_OUTPUT")
     if output_path:
         with open(output_path, "a", encoding="utf-8") as output:
+            print("documentation=" + str(plan["documentation"]).lower(), file=output)
             for check in sorted(CHECKS):
                 print(f"{check}={str(check in plan['checks']).lower()}", file=output)
             print(f"images={json.dumps(plan['images'], ensure_ascii=True)}", file=output)

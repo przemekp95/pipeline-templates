@@ -56,7 +56,7 @@ Workflow `PR to green timing` wiąże PR-y do `dev` z commitami zawartymi
 w PR-ze wydaniowym, podaje numer pierwszego PR-a i czas do scalenia na
 `main` oraz do końca kontroli. Jeżeli repo używa innej gałęzi integracyjnej,
 ustaw `PR_TIMING_INTEGRATION_BRANCH`. Brak potwierdzonego pierwszego PR-a
-oznacza niepełny pomiar. Wynik od 10:00 daje ostrzeżenie, a nieudana
+oznacza niepełny pomiar. Domyślnie wynik od 10:00 daje ostrzeżenie, a nieudana
 weryfikacja jest raportowana jako brak zielonego wyniku. Push bez
 jednoznacznego powiązania z PR jest pomijany.
 
@@ -120,6 +120,100 @@ W `pr-main-timing.yml` obserwuj koordynator `Delivery` i ustaw
 produkcją oraz pełny czas do smoke testu tego samego wydania. Nie uruchamiaj
 drugiej produkcyjnej ścieżki dla tego samego pushu.
 
+### Selektywne wydanie z potwierdzeniem komponentów
+
+Ten wariant jest opcjonalny. Używa `templates/base`, wybranego wariantu
+runtime, konfiguracji `.github/ci-images.json` z `templates/docker-smoke`
+oraz `templates/production-bundle`. Zachowaj nazwy `ci.yml`, `verify`,
+`production` i gałąź `main` albo zmień również selektory dowodów i testy.
+Nie uruchamiaj równolegle starego automatycznego CD.
+
+W istniejącym `jobs` w `.github/workflows/ci.yml` dopisz poniższe zadania.
+Przykład zakłada, że `verify` obejmuje wszystkie obowiązkowe kontrole.
+Dodaj pozostałe wymagane zadania do `needs` produkcji. Przygotowanie obrazów
+działa równolegle z CI na zaufanym pushu. Opublikowanie kandydata w rejestrze
+nie zatwierdza jego wdrożenia.
+
+<!-- selective-delivery -->
+```yaml
+  release-images:
+    if: github.event_name == 'push'
+    permissions:
+      contents: read
+      actions: read
+      packages: write
+    uses: ./.github/workflows/release-images.yml
+  production:
+    needs: [verify, release-images]
+    if: github.event_name == 'push' && (vars.CI_SKIP_DOCS_DEPLOY != 'true' || needs.verify.outputs.documentation != 'true')
+    uses: ./.github/workflows/cd-release.yml
+    with:
+      bundle: ${{ needs.release-images.outputs.bundle }}
+      record-release: true
+```
+
+| Zmienna repozytorium | Kiedy włączyć |
+| --- | --- |
+| `CI_SKIP_DOCS_DEPLOY=true` | Po sprawdzeniu, że dozwolone pliki Markdown nie są wejściem aplikacji. Dokumentacja z własną regułą testową lub wejściem obrazu nie korzysta ze skrótu. Domyślne `paths: ["."]` w konfiguracji obrazu obejmuje wszystko. |
+| `CI_REUSE_PR_CHECKS=true` | Jeśli kontrole PR i pushu są równoważne, a kolejne joby nie wymagają produktów ubocznych z `verify`. Skrót obejmuje tylko bazowe `verify`. Zostaw wyłączony dla kontroli zależnych od czasu, sekretów lub środowiska produkcji. |
+| `PR_TIMING_REQUIRED_JOBS=production / deploy` | Dla automatycznego CD. Wskaż wszystkie obowiązkowe pełne nazwy, rozdzielone przecinkami. Dotychczasowe `PR_TIMING_PRODUCTION_JOBS` nadal oznacza alternatywy. |
+| `PR_TIMING_ENFORCE=true` | Po sprawdzeniu pomiaru. Niepełny dowód albo czas od 10 minut powoduje błąd osobnego raportu. Raport nie wycofuje wdrożenia. |
+
+Pomiar uruchamia się po zakończeniu koordynatora. Potwierdzona dokumentacja
+bez CD nie jest liczona jako wydanie produkcyjne. W bazie samo ustawienie
+zmiennej nie zmienia samodzielnych workflowów innych dostawców. Podepnij
+ich warunki do tego samego wyniku klasyfikacji.
+
+Na PR zapisujemy w metadanych zadania potwierdzenie zgodności rodziców
+i drzew. Po scaleniu wymagamy pojedynczego własnego PR, tej samej bazy,
+tego samego drzewa i potwierdzonych kroków pełnego CI. Ponowienie, fork,
+brak dostępu do metadanych lub niezgodność oznaczają zwykłe kontrole.
+Chronione reguły scalania i przegląd zmian samych workflowów pozostają
+odpowiedzialnością właściciela repozytorium.
+
+#### Umowa ze skryptami projektu
+
+Nowy manifest ma `revision` wydania, pełne referencje `images` po digescie
+i `revisions` z SHA źródłowym każdego obrazu. Zbiory kluczy muszą być równe.
+Bez `revisions` pozostaje starszy interfejs. Przed przejściem na nowy format
+wdróż obsługę obu formatów w projekcie. Skrypty uruchamiane przez Bash
+zwracają wynik na stdout, a diagnostykę na stderr. Nie wypisuj sekretów.
+
+| Skrypt w `.ci/` | Obowiązek dostawcy |
+| --- | --- |
+| `build-component.sh <nazwa> <SHA>` | Zbuduj, przetestuj i opublikuj wskazany komponent. Wypisz wyłącznie `repozytorium@sha256:…`. Uwierzytelnienie i ewentualny dostęp do pakietów skonfiguruj w projekcie. |
+| `verify-image.sh <nazwa> <referencja> <SHA źródła>` | Potwierdź zgodność repozytorium obrazu z nazwą, dostępność digestu w rejestrze, platformę i pochodzenie. Kod 0 pozwala na użycie obrazu. Brak skryptu, błąd lub przekroczenie 30 s wymusza budowę. |
+| `inspect-components.sh <staging lub production> <manifest>` | Opcjonalnie zwróć aktualny stan, niezależnie dla każdego środowiska. Przykład poniżej. |
+| `stage-release.sh <manifest> <tablica JSON>` i `promote-staged-release.sh <manifest> <tablica JSON>` | Zastosuj wskazane komponenty i odnotuj numer wydania. Dla `[]` zachowaj kontenery. Zweryfikuj wymagany zestaw usług, zależności, migracje i aktualność stanu przed zmianą. Zablokuj równoległe zmiany na hoście. |
+| `verify-release.sh <SHA wydania> <staging lub production> <manifest>` | Sprawdź stan usług i wersje uruchomionych obrazów, wykonaj właściwe testy, na produkcji również publiczny smoke. Zwróć pełny JSON rzeczywiście zaobserwowanego wydania. Samo przepisanie wejściowego manifestu unieważnia kontrolę. |
+| `prepare-smoke.sh` | Opcjonalnie przygotuj narzędzia testowe w trakcie stagingu. Nie przełączaj ruchu. Błąd zatrzyma promocję. |
+
+Przykładowy wpis inspektora dla jednego komponentu po skróceniu wartości do prezentacji:
+
+```json
+{"web":{"image":"registry/web@sha256:…","revision":"…","healthy":true,"configMatches":true,"serviceMatches":true}}
+```
+
+Porównuj rozwiązane ustawienia, wersje sekretów, wolumeny, sieci i zależności
+z zaakceptowaną konfiguracją konkretnej instancji. Losowa ścieżka robocza
+nie powinna zmieniać wyniku. Nie przechowuj treści sekretów. Brak inspektora
+lub wadliwy odczyt uruchamia pełne wdrożenie. Brak wpisu konkretnej usługi
+w prawidłowym raporcie wymusza aktualizację tej usługi.
+
+Pierwsze wydanie buduje komplet. Późniejsze szukają zatwierdzonego manifestu
+w udanym pushu do `main` dla poprzedniego SHA. Można cofnąć się przez
+najwyżej dziesięć kolejnych commitów samej dokumentacji. Wymagany jest
+udany krok zapisu po odbiorze produkcji. Artefakt wygasa po siedmiu dniach.
+Brak historii lub artefaktu oznacza budowę. Nieznana zmiana uruchamia pełne
+kontrole i budowę wszystkich obrazów.
+
+Przed włączeniem produkcji sprawdź na stagingu dokumentację, zmianę jednego
+komponentu, zmianę wspólnej zależności, niezgodność konfiguracji, utratę
+artefaktu i błędny smoke. Zapisz czasy, identyfikatory kontenerów i digesty.
+W razie problemu wyłącz opcjonalne zmienne, wycofaj wywołania selektywnego
+wydania i przywróć poprzedni koordynator z pasującym interfejsem skryptów.
+Rollback produkcji pozostaje w procedurze projektu.
+
 ### Jak skracać ścieżkę krytyczną
 
 - Uruchamiaj niezależne joby na równoległych runnerach. Lint, testy jednostkowe, audyt, niezależne integracje i budowa artefaktu mogą działać jednocześnie, jeśli nie potrzebują nawzajem wyników. Ustawiaj `needs` tylko tam, gdzie job odbiera artefakt lub wymaga wyniku poprzedniego etapu.
@@ -134,7 +228,7 @@ Wspólna bramka jakości działa dla każdego PR i publikuje plan w podsumowaniu
 
 - W `.github/ci-impact.json` wpisz pliki dokumentacji, które nie zasilają żadnego artefaktu, i reguły `paths` → `checks`. Dostępne kontrole to `playwright`, `integration` i `backup`. Wskaż też wszystkich konsumentów współdzielonego kodu, np. reguła dla klienta API może wybrać Playwright i integracje.
 - Wpis ścieżki zakończony `/` obejmuje katalog. Pozostałe wpisy oznaczają dokładne nazwy plików. Reguły dla wszystkich pasujących ścieżek sumują się. Nieznana ścieżka, brak pełnego diffu, zmiana workflowu, lockfile’a lub konfiguracji kontenerów uruchamia pełny zestaw wdrożonych dodatków. Uruchomienia ręczne i harmonogramowe też wybierają pełny zakres.
-- Przy Dockerze wpisz w `.github/ci-images.json` pozycję dla każdego obrazu. `paths` musi obejmować wszystkie jego wejścia, w tym współdzielone biblioteki. `context`, `dockerfile`, `port` i `health_path` opisują uruchomienie smoke testu. Starter zawiera jeden obraz z kontekstem `.`. Klasyfikator wybiera obrazy do budowy i sprawdzenia. Publikacja po digescie pozostaje osobnym, ręcznie uruchamianym workflowem.
+- Przy Dockerze wpisz w `.github/ci-images.json` pozycję dla każdego obrazu. `paths` musi obejmować wszystkie jego wejścia, w tym współdzielone biblioteki. `context`, `dockerfile`, `port` i `health_path` opisują uruchomienie smoke testu. Starter zawiera jeden obraz z kontekstem `.`. Klasyfikator wybiera obrazy do budowy i sprawdzenia. Dodatek container publikuje ręcznie. Opcjonalne wydanie selektywne publikuje kandydatów po pushu na main.
 - Dla istniejącej kopii zaktualizuj bazę razem z używanymi dodatkami. Błędna konfiguracja kończy weryfikację błędem.
 
 | Zmiana | Dodatkowe kontrole na PR | Obrazy |

@@ -12,11 +12,43 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      documentation: ${{ steps.impact.outputs.documentation }}
+      images: ${{ steps.impact.outputs.images }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
           persist-credentials: false
+      - id: compare
+        if: github.event_name == 'pull_request' && vars.CI_REUSE_PR_CHECKS == 'true'
+        continue-on-error: true
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 -B .github/scripts/reuse-pr-checks.py
+      - name: Checked PR ${{ github.event.pull_request.number }} base ${{ github.event.pull_request.base.sha }}
+        if: github.event_name == 'pull_request' && steps.compare.outputs.match == 'true'
+        run: echo 'The checked merge and PR head have identical trees.'
+      - id: reuse
+        if: github.event_name == 'push' && vars.CI_REUSE_PR_CHECKS == 'true'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ github.event.before }}
+          CI_REUSE_PR_CHECKS: ${{ vars.CI_REUSE_PR_CHECKS }}
+        run: python3 -B .github/scripts/reuse-pr-checks.py
+      - id: impact
+        uses: ./.github/actions/classify-impact
+      - name: Documentation only - no deployment
+        if: github.event_name == 'push' && vars.CI_SKIP_DOCS_DEPLOY == 'true' && steps.impact.outputs.documentation == 'true'
+        run: echo 'Documentation only - no deployment' >> "$GITHUB_STEP_SUMMARY"
       - uses: ./.github/actions/setup-project
-      - run: ./.codex/verify
-      - uses: ./.github/actions/classify-impact
+        if: steps.reuse.outputs.confirmed != 'true'
+      - name: Run full project verification
+        if: steps.reuse.outputs.confirmed != 'true'
+        run: ./.codex/verify

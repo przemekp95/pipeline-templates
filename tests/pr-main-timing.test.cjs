@@ -18,6 +18,7 @@ async function execute({
   finishedAt = '2026-12-08T12:09:59Z',
   conclusion = 'success',
   productionJobs = [],
+  enforce = false, requiredJobs = [],
   jobs,
   commits = [],
   associated = {},
@@ -25,6 +26,7 @@ async function execute({
 } = {}) {
   const summaries = [];
   const warnings = [];
+  const failures = [];
   const github = {
     async paginate(endpoint, params) {
       if (endpoint.startsWith('GET /repos/{owner}/{repo}/commits/')) {
@@ -47,9 +49,10 @@ async function execute({
   const core = {
     summary: { addRaw(text) { summaries.push(text); return this; }, async write() {} },
     warning: message => warnings.push(message),
+    setFailed: message => failures.push(message),
   };
-  await report({ github, core, productionJobs, integrationBranch, context: { repo, payload: { workflow_run: { ...run, conclusion } } } });
-  return { summary: summaries.join('\n'), warnings };
+  await report({ github, core, productionJobs, enforce, requiredJobs, integrationBranch, context: { repo, payload: { workflow_run: { ...run, conclusion } } } });
+  return { summary: summaries.join("\n"), warnings, failures };
 }
 
 test('measures both phases, counts under ten minutes as within goal and uses the last completed job', async () => {
@@ -156,4 +159,24 @@ test('supports an explicitly configured integration branch', async () => {
     associated: { [devCommit]: [devPull(3, devCommit, '2026-12-08T11:59:00Z', 'integration')] },
   });
   assert.match(summary, /First integration PR #3/);
+});
+
+test('strict timing fails at ten minutes and requires every configured production job', async () => {
+  const slow = await execute({ enforce:true, finishedAt:'2026-12-08T12:10:00Z' });
+  assert.equal(slow.failures.length,1);
+  const check = {name:'verify',conclusion:'success',completed_at:'2026-12-08T12:09:00Z'};
+  const jobs = [check,{...check,name:'API'},{...check,name:'Browser',conclusion:'skipped'}];
+  const options = {enforce:true, requiredJobs:['API','Browser'],jobs};
+  assert.equal((await execute(options)).failures.length,1);
+  jobs[2].conclusion='success';
+  assert.deepEqual((await execute(options)).failures,[]);
+});
+
+test('docs exemption requires a successful marker and no production tasks', async () => {
+  const check = {name:'verify',conclusion:'success',completed_at:'2026-12-08T12:09:00Z',
+    steps:[{name:'Documentation only - no deployment',conclusion:'success'}]};
+  const options = {enforce:true,requiredJobs:['API'],jobs:[check]};
+  assert.match((await execute(options)).summary,/Documentation only/);
+  check.steps[0].conclusion='skipped';
+  assert.equal((await execute(options)).failures.length,1);
 });
