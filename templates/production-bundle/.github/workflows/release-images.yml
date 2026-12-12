@@ -1,0 +1,34 @@
+name: Prepare verified component images
+on:
+  workflow_call:
+    outputs:
+      bundle:
+        description: Immutable release manifest with component revisions
+        value: ${{ jobs.images.outputs.bundle }}
+permissions:
+  contents: read
+  actions: read
+  packages: write
+jobs:
+  images:
+    if: github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      bundle: ${{ steps.build.outputs.bundle }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 13
+          persist-credentials: false
+      - id: plan
+        uses: ./.github/actions/classify-impact
+      - id: build
+        if: vars.CI_SKIP_DOCS_DEPLOY != 'true' || steps.plan.outputs.documentation != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          BASE_SHA: ${{ github.event.before }}
+        run: |
+          bundle=$(python3 -B .ci/build-release.py)
+          printf 'bundle=%s\n' "$bundle" >> "$GITHUB_OUTPUT"

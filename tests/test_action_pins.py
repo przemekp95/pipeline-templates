@@ -14,3 +14,17 @@ class ActionPinTest(unittest.TestCase):
                 for ref in ACTION_REF.findall(path.read_text()):
                     with self.subTest(path=path.relative_to(ROOT), ref=ref):
                         self.assertRegex(ref, r"^[0-9a-f]{40}$")
+
+    def test_selective_delivery_example_composes_with_base(self):
+        import shutil
+        import subprocess
+        import tempfile
+        block = (ROOT / 'README.md').read_text().split('<!-- selective-delivery -->')[1].split('```yaml\n')[1].split('```')[0]
+        with tempfile.TemporaryDirectory() as directory:
+            for layer in ('base', 'npm', 'production-bundle'):
+                shutil.copytree(ROOT / 'templates' / layer, directory, dirs_exist_ok=True)
+            workflow = Path(directory) / '.github/workflows/ci.yml'
+            with workflow.open('a') as file:
+                file.write('\n' + block)
+            subprocess.run(['git', 'init', '-q'], cwd=directory, check=True)
+            subprocess.run(['actionlint'], cwd=directory, check=True)

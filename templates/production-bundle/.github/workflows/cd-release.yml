@@ -2,6 +2,9 @@ name: CD - Promote tested release
 on:
   workflow_call:
     inputs:
+      record-release:
+        type: boolean
+        default: false
       bundle:
         description: JSON release bundle containing the verified revision and component image digests.
         type: string
@@ -27,3 +30,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_BUNDLE: ${{ inputs.bundle }}
         run: bash .ci/promote-release.sh
+      - name: Save accepted manifest
+        if: inputs.record-release
+        env:
+          BUNDLE: ${{ inputs.bundle }}
+        run: printf '%s\n' "$BUNDLE" > "$RUNNER_TEMP/release.json"
+      - name: Record verified release
+        if: inputs.record-release
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: verified-release-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release.json
+          retention-days: 7
+          if-no-files-found: error

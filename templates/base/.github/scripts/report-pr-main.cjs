@@ -33,8 +33,11 @@ async function firstIntegrationPull(github, coordinates, release, branch, reposi
 }
 
 module.exports = async function reportPrMain({
-  github, context, core, productionJobs = [], integrationBranch = 'dev',
+  github, context, core, productionJobs = [], requiredJobs = [], enforce = false, integrationBranch = 'dev',
 }) {
+  const signal = message => enforce ? core.setFailed(message) : core.warning(message);
+  const alternatives = productionJobs;
+  productionJobs = [...alternatives, ...requiredJobs];
   const run = context.payload.workflow_run;
   const { owner, repo } = context.repo;
   const repository = `${owner}/${repo}`.toLowerCase();
@@ -46,6 +49,7 @@ module.exports = async function reportPrMain({
     pull.base.ref === run.head_branch && pull.base.repo.full_name.toLowerCase() === repository
   );
   if (matches.length !== 1) {
+    if (enforce) core.setFailed("Unconfirmed PR origin");
     await core.summary.addRaw('No matching merged PR could be uniquely identified for this commit.').write();
     return;
   }
@@ -53,7 +57,7 @@ module.exports = async function reportPrMain({
   const [pull] = matches;
   if (run.conclusion !== 'success' && !productionJobs.length) {
     const message = `PR #${pull.number} has not reached green (${run.conclusion}).`;
-    core.warning(message);
+    signal(message);
     await core.summary.addRaw(message).write();
     return;
   }
@@ -64,7 +68,7 @@ module.exports = async function reportPrMain({
     origin = await firstIntegrationPull(github, { owner, repo }, pull, integrationBranch, repository);
     if (!origin) {
       const message = `PR #${pull.number}: First ${integrationBranch} PR unconfirmed. Delivery time is incomplete.`;
-      core.warning(message);
+      signal(message);
       await core.summary.addRaw(message).write();
       return;
     }
@@ -80,7 +84,15 @@ module.exports = async function reportPrMain({
     ? Math.max(...checks.map(job => Date.parse(job.completed_at)))
     : NaN;
   const ciAt = completeAt(ci);
-  const productionAt = completeAt(production);
+  const docs = ci.some(job => job.name === 'verify' && job.conclusion === 'success' &&
+    job.steps?.some(step => step.name === 'Documentation only - no deployment' && step.conclusion === 'success'));
+  if (docs && !production.length && run.conclusion === 'success' && Number.isFinite(ciAt)) {
+    await core.summary.addRaw('Documentation only - no deployment.').write();
+    return;
+  }
+  const contains = name => production.some(job => job.name === name);
+  const confirmed = requiredJobs.every(contains) && (!alternatives.length || alternatives.some(contains));
+  const productionAt = confirmed ? completeAt(production) : NaN;
   const finishedAt = productionJobs.length ? Math.max(ciAt, productionAt) : ciAt;
   const startedAt = Date.parse(origin.created_at);
   const mergedAt = Date.parse(pull.merged_at);
@@ -89,13 +101,13 @@ module.exports = async function reportPrMain({
       ? duration((ciAt - startedAt) / 1000)
       : 'not green';
     const message = `PR #${pull.number}: Production unavailable or unverified (${run.conclusion}).`;
-    core.warning(message);
+    signal(message);
     await core.summary.addRaw(`${message}\n\nCI before production: ${ciResult}.`).write();
     return;
   }
   if (!(startedAt <= mergedAt && mergedAt <= finishedAt) || !Number.isFinite(finishedAt)) {
     const message = `PR #${pull.number} has incomplete or inconsistent timing data.`;
-    core.warning(message);
+    signal(message);
     await core.summary.addRaw(message).write();
     return;
   }
@@ -105,7 +117,7 @@ module.exports = async function reportPrMain({
   const total = untilMerge + afterMerge;
   const result = total < targetSeconds ? 'Within goal' : 'Over goal';
   if (total >= targetSeconds) {
-    core.warning(`PR #${pull.number} took ${duration(total)} to complete delivery. The goal is under 10 minutes.`);
+    signal(`PR #${pull.number} took ${duration(total)} to complete delivery. The goal is under 10 minutes.`);
   }
 
   await core.summary.addRaw([

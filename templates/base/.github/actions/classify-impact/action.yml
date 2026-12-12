@@ -1,6 +1,9 @@
 name: Classify pipeline impact
 description: Determine additional tests and images from the checked-out Git diff.
 outputs:
+  documentation:
+    description: Only explicitly mapped Markdown documentation changed.
+    value: ${{ steps.plan.outputs.documentation }}
   playwright:
     description: Run additional browser tests.
     value: ${{ steps.plan.outputs.playwright }}
