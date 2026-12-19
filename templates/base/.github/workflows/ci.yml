@@ -17,6 +17,7 @@ jobs:
       actions: read
       pull-requests: read
     outputs:
+      exclusion: ${{ steps.impact.outputs.exclusion }}
       documentation: ${{ steps.impact.outputs.documentation }}
       images: ${{ steps.impact.outputs.images }}
     steps:
@@ -47,6 +48,12 @@ jobs:
       - name: Documentation only - no deployment
         if: github.event_name == 'push' && vars.CI_SKIP_DOCS_DEPLOY == 'true' && steps.impact.outputs.documentation == 'true'
         run: echo 'Documentation only - no deployment' >> "$GITHUB_STEP_SUMMARY"
+      - name: Timing report only - no deployment
+        if: github.event_name == 'push' && vars.CI_SKIP_INDEPENDENT_DEPLOY == 'true' && steps.impact.outputs.exclusion == 'timing'
+        run: echo 'Timing report only - no deployment' >> "$GITHUB_STEP_SUMMARY"
+      - name: Separate release - no deployment
+        if: github.event_name == 'push' && vars.CI_SKIP_INDEPENDENT_DEPLOY == 'true' && steps.impact.outputs.exclusion == 'separate'
+        run: echo 'Separate release - no deployment' >> "$GITHUB_STEP_SUMMARY"
       - uses: ./.github/actions/setup-project
         if: steps.reuse.outputs.confirmed != 'true'
       - name: Run full project verification

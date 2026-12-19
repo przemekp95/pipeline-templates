@@ -65,7 +65,11 @@ def read_config():
             images.append((image_paths, matrix_entry))
         if not images:
             raise ValueError("ci-images.json must define at least one smoke-tested image")
-    return documentation, rules, images
+    separate = paths(config.get("separateDeployments", []))
+    if any(not re.fullmatch(r"[a-zA-Z0-9_-]+/(?:[a-zA-Z0-9_.-]+/)+", path)
+           for path in separate):
+        raise ValueError("Expected nested directories for separateDeployments")
+    return documentation, rules, images, separate
 
 
 def changed_paths():
@@ -83,7 +87,44 @@ def changed_paths():
     return [os.fsdecode(path) for path in result.stdout.split(b"\0") if path]
 
 
-def classify(changes, documentation, rules, images):
+TIMING_FILES = {
+    ".github/scripts/report-pr-main.cjs",
+    ".github/scripts/report-pr-main.test.cjs",
+    ".github/scripts/report-pr-main.test.mjs",
+    ".github/workflows/pr-main-timing.yml",
+}
+
+
+def classify(changes, documentation, rules, images, separate=()):
+    plan = verification_plan(changes, documentation, rules, images)
+    plan["exclusion"] = ""
+    if not changes or not all(valid_path(path) for path in changes):
+        return plan
+    if any(matches(path, patterns) for path in changes for patterns, _ in images):
+        return plan
+    candidates = set(changes)
+    if os.getenv("CI_SKIP_DOCS_DEPLOY") == "true":
+        candidates = {path for path in candidates
+                      if not verification_plan([path], documentation, rules, images)["documentation"]}
+    if not candidates:
+        return plan
+    if candidates <= TIMING_FILES:
+        plan["exclusion"] = "timing"
+    elif all(matches(path, separate) or path in TIMING_FILES for path in candidates):
+        plan["exclusion"] = "separate"
+    return plan
+
+
+def deployment_images(changes, config):
+    # Only deployment can omit verified non-runtime inputs. CI still sees the entire diff.
+    if changes:
+        changes = [path for path in changes if not classify([path], *config)["exclusion"]]
+        if not changes:
+            return set()
+    return {entry["name"] for entry in classify(changes, *config)["images"]}
+
+
+def verification_plan(changes, documentation, rules, images):
     def full(reason):
         return {"documentation": False, "scope": "full", "reason": reason, "checks": sorted(CHECKS),
                 "images": [entry for _, entry in images]}
@@ -116,6 +157,7 @@ def main():
     output_path = os.getenv("GITHUB_OUTPUT")
     if output_path:
         with open(output_path, "a", encoding="utf-8") as output:
+            print("exclusion=" + plan["exclusion"], file=output)
             print("documentation=" + str(plan["documentation"]).lower(), file=output)
             for check in sorted(CHECKS):
                 print(f"{check}={str(check in plan['checks']).lower()}", file=output)
@@ -127,6 +169,7 @@ def main():
             images = ", ".join(entry["name"] for entry in plan["images"]) or "none"
             print(f"## Pipeline plan\n\n"
                   f"- Scope: {plan['scope']} ({plan['reason']})\n"
+                  f"- Deployment exclusion candidate: {plan['exclusion'] or 'none'}\n"
                   f"- Base verification: always\n"
                   f"- Additional checks: {checks}\n"
                   f"- Images to build and smoke-test: {images}", file=summary)

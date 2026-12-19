@@ -180,3 +180,16 @@ test('docs exemption requires a successful marker and no production tasks', asyn
   check.steps[0].conclusion='skipped';
   assert.equal((await execute(options)).failures.length,1);
 });
+
+for (const marker of ['Timing report only', 'Separate release']) {
+  test(marker + ' requires explicit skipped production and a successful marker', async () => {
+    const verify = {name:'verify',conclusion:'success',completed_at:'2026-12-08T12:09:00Z',
+      steps:[{name:marker+' - no deployment',conclusion:'success'}]};
+    const skipped = {name:'production / deploy',conclusion:'skipped'};
+    const options = {enforce:true,requiredJobs:[skipped.name],jobs:[verify,skipped]};
+    assert.match((await execute(options)).summary,new RegExp(marker));
+    assert.equal((await execute({...options,jobs:[verify]})).failures.length,1);
+    verify.steps[0].conclusion='skipped';
+    assert.equal((await execute(options)).failures.length,1);
+  });
+}

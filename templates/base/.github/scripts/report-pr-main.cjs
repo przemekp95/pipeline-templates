@@ -90,6 +90,17 @@ module.exports = async function reportPrMain({
     await core.summary.addRaw('Documentation only - no deployment.').write();
     return;
   }
+  const markers = ci.filter(job => job.name === 'verify' && job.conclusion === 'success')
+    .flatMap(job => job.steps || []).filter(step => step.conclusion === 'success' &&
+      ['Timing report only - no deployment', 'Separate release - no deployment'].includes(step.name));
+  // GitHub can report a skipped reusable workflow by its caller job name.
+  const skipped = name => jobs.some(job => job.conclusion === 'skipped' &&
+    (job.name === name || job.name === name.split(' / ')[0]));
+  if (markers.length === 1 && productionJobs.length && productionJobs.every(skipped) &&
+      !production.length && run.conclusion === 'success' && Number.isFinite(ciAt)) {
+    await core.summary.addRaw(markers[0].name + '.').write();
+    return;
+  }
   const contains = name => production.some(job => job.name === name);
   const confirmed = requiredJobs.every(contains) && (!alternatives.length || alternatives.some(contains));
   const productionAt = confirmed ? completeAt(production) : NaN;

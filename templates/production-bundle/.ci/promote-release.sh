@@ -84,8 +84,12 @@ def reusable(component, image):
             and actual.get("revision") == bundle["revisions"][component]
             and all(actual.get(check) is True for check in ("healthy", "configMatches", "serviceMatches")))
 
-print(json.dumps(sorted(name for name, image in bundle["images"].items()
-                        if not reusable(name, image)), separators=(",", ":")))
+selected = sorted(name for name, image in bundle["images"].items() if not reusable(name, image))
+if os.getenv("CI_ISOLATE_COMPONENTS") == "true":
+    for name in selected:
+        if bundle["revisions"][name] != bundle["revision"]:
+            sys.exit(f"{name}: deployment outside the selected release refused")
+print(json.dumps(selected, separators=(",", ":")))
 PY
 }
 
@@ -118,6 +122,10 @@ except ValueError:
     unchanged_manifest "$environment verification"
 }
 
+if [[ $format == legacy && ${CI_ISOLATE_COMPONENTS:-} == true ]]; then
+    echo 'Component revisions required for isolation.' >&2
+    exit 1
+fi
 fingerprint=$(sha256sum "$manifest")
 require_current_revision
 if [[ $format == components ]]; then

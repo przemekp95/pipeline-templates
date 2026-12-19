@@ -71,6 +71,10 @@ Dodatek `templates/production` wywołuj jako ostatni job obserwowanego workflowu
 ```yaml
 production:
   needs: [verify, tested-image]
+  if: >-
+    github.event_name == 'push' &&
+    (vars.CI_SKIP_DOCS_DEPLOY != 'true' || needs.verify.outputs.documentation != 'true') &&
+    (vars.CI_SKIP_INDEPENDENT_DEPLOY != 'true' || needs.verify.outputs.exclusion == '')
   uses: ./.github/workflows/production.yml
   with:
     image: ${{ needs.tested-image.outputs.image-ref }}
@@ -145,7 +149,10 @@ nie zatwierdza jego wdrożenia.
     uses: ./.github/workflows/release-images.yml
   production:
     needs: [verify, release-images]
-    if: github.event_name == 'push' && (vars.CI_SKIP_DOCS_DEPLOY != 'true' || needs.verify.outputs.documentation != 'true')
+    if: >-
+      github.event_name == 'push' &&
+      (vars.CI_SKIP_DOCS_DEPLOY != 'true' || needs.verify.outputs.documentation != 'true') &&
+      (vars.CI_SKIP_INDEPENDENT_DEPLOY != 'true' || needs.verify.outputs.exclusion == '')
     uses: ./.github/workflows/cd-release.yml
     with:
       bundle: ${{ needs.release-images.outputs.bundle }}
@@ -154,6 +161,8 @@ nie zatwierdza jego wdrożenia.
 
 | Zmienna repozytorium | Kiedy włączyć |
 | --- | --- |
+| `CI_SKIP_INDEPENDENT_DEPLOY=true` | Pomija przygotowanie wydania i promocję przy zmianach wyłącznie w raportowaniu czasu CI lub w osobno wdrażanych katalogach. Wymaga warunków z powyższego przykładu. |
+| `CI_ISOLATE_COMPONENTS=true` | Wymaga potwierdzenia pochodzenia i stanu komponentów spoza częściowego wydania. Włącz po pierwszej pełnej publikacji z manifestem i sprawdzeniu inspektora na obu środowiskach. |
 | `CI_SKIP_DOCS_DEPLOY=true` | Po sprawdzeniu, że dozwolone pliki Markdown nie są wejściem aplikacji. Dokumentacja z własną regułą testową lub wejściem obrazu nie korzysta ze skrótu. Domyślne `paths: ["."]` w konfiguracji obrazu obejmuje wszystko. |
 | `CI_REUSE_PR_CHECKS=true` | Jeśli kontrole PR i pushu są równoważne, a kolejne joby nie wymagają produktów ubocznych z `verify`. Skrót obejmuje tylko bazowe `verify`. Zostaw wyłączony dla kontroli zależnych od czasu, sekretów lub środowiska produkcji. |
 | `PR_TIMING_REQUIRED_JOBS=production / deploy` | Dla automatycznego CD. Wskaż wszystkie obowiązkowe pełne nazwy, rozdzielone przecinkami. Dotychczasowe `PR_TIMING_PRODUCTION_JOBS` nadal oznacza alternatywy. |
@@ -170,6 +179,55 @@ tego samego drzewa i potwierdzonych kroków pełnego CI. Ponowienie, fork,
 brak dostępu do metadanych lub niezgodność oznaczają zwykłe kontrole.
 Chronione reguły scalania i przegląd zmian samych workflowów pozostają
 odpowiedzialnością właściciela repozytorium.
+
+#### GitHub Pages
+
+Wariant `templates/pages` korzysta z klasyfikatora z `templates/base`.
+Zawsze sprawdza projekt i wynik kompilacji. Przy włączonych wyłączeniach
+pomija wysłanie artefaktu i publikację. Jeśli raportujesz ten workflow,
+ustaw w `pr-main-timing.yml` obserwowaną nazwę `GitHub Pages` oraz wymagany
+job `deploy`. Dopasuj je do lokalnych nazw po scaleniu workflowów.
+Nie wyłączaj publikacji Markdown w witrynach generowanych z dokumentacji.
+
+#### Oddzielne wdrożenia w jednym repozytorium
+
+Najpierw zaktualizuj razem workflow bazowy, akcję `classify-impact`, jej skrypt,
+raport czasu i używany wariant CD. Zmienne są domyślnie wyłączone. W repozytorium
+z jednym obrazem skopiuj warunek z przykładu `production` również do zadań
+przygotowujących wyłącznie wydanie. Testy obrazu wymagane w CI muszą pozostać aktywne.
+
+W `.github/ci-impact.json` możesz dodać do istniejącego obiektu pole
+
+```json
+{"separateDeployments": ["profiles/editorial/", "services/portal/"]}
+```
+
+Wpisz tylko zagnieżdżone katalogi z końcowym ukośnikiem, obsługiwane przez
+**inny proces publikacji**. Ten filtr go nie uruchamia. Jeżeli aplikacja
+i portal korzystają z jednego manifestu, zamiast rozdzielać katalogi przypisz
+ich ścieżki do obrazów w `.github/ci-images.json` i do reguł testów.
+Wspólne biblioteki przypisz wszystkim odbiorcom.
+
+Klasyfikator sprawdza cały zakres pushu z obiema ścieżkami przeniesionego pliku.
+Wyjście `exclusion` ma wartość `timing` dla plików `.github/scripts/report-pr-main.cjs`,
+jego testów `.test.cjs` i `.test.mjs` oraz `.github/workflows/pr-main-timing.yml`.
+Wartość `separate` dotyczy niezależnych katalogów, również w połączeniu z raportem.
+Dodanie dokumentacji do tych zmian wymaga też `CI_SKIP_DOCS_DEPLOY=true`.
+Wejście obrazu ma pierwszeństwo, także przy `paths: ["."]`. Inne zmiany w CI
+i nieznane pliki zachowują pełny zakres. Przy mieszanym pushu z aplikacją
+selekcja obrazów wydania uwzględnia kod aplikacji, a testy widzą cały diff.
+Raport wymaga potwierdzonego kroku klasyfikacji, udanego CI i jawnego
+pominięcia skonfigurowanych zadań produkcyjnych.
+
+W trybie izolacji częściowe wydanie zatrzymuje się, gdy brakuje zakresu
+porównania, dowodu wcześniejszego wydania, potwierdzenia obrazu albo zgodności
+niezmienionej usługi na stagingu lub produkcji. Starszy manifest bez
+`revisions` jest odrzucany. Skrypt dostawcy nadal musi respektować tablicę
+komponentów i kontrolować całe środowisko po wdrożeniu. Przed włączeniem
+porównaj identyfikatory kontenerów przy zmianie jednej usługi i sprawdź
+przypadek awarii inspektora. W razie braku dowodu uzgodnij pełne wydanie
+po sprawdzeniu zaległych zmian. Wyłączenie izolacji przywraca domyślną
+możliwość pełnego wdrożenia.
 
 #### Umowa ze skryptami projektu
 
@@ -202,7 +260,7 @@ w prawidłowym raporcie wymusza aktualizację tej usługi.
 
 Pierwsze wydanie buduje komplet. Późniejsze szukają zatwierdzonego manifestu
 w udanym pushu do `main` dla poprzedniego SHA. Można cofnąć się przez
-najwyżej dziesięć kolejnych commitów samej dokumentacji. Wymagany jest
+najwyżej dziesięć kolejnych commitów dokumentacji lub włączonych wyłączeń CD. Wymagany jest
 udany krok zapisu po odbiorze produkcji. Artefakt wygasa po siedmiu dniach.
 Brak historii lub artefaktu oznacza budowę. Nieznana zmiana uruchamia pełne
 kontrole i budowę wszystkich obrazów.

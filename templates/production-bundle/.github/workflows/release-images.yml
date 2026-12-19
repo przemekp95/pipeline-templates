@@ -19,14 +19,19 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          fetch-depth: 13
+          fetch-depth: 0
           persist-credentials: false
       - id: plan
         uses: ./.github/actions/classify-impact
       - id: build
-        if: vars.CI_SKIP_DOCS_DEPLOY != 'true' || steps.plan.outputs.documentation != 'true'
+        if: >-
+          (vars.CI_SKIP_DOCS_DEPLOY != 'true' || steps.plan.outputs.documentation != 'true') &&
+          (vars.CI_SKIP_INDEPENDENT_DEPLOY != 'true' || steps.plan.outputs.exclusion == '')
         env:
           GH_TOKEN: ${{ github.token }}
+          CI_SKIP_INDEPENDENT_DEPLOY: ${{ vars.CI_SKIP_INDEPENDENT_DEPLOY }}
+          CI_SKIP_DOCS_DEPLOY: ${{ vars.CI_SKIP_DOCS_DEPLOY }}
+          CI_ISOLATE_COMPONENTS: ${{ vars.CI_ISOLATE_COMPONENTS }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           BASE_SHA: ${{ github.event.before }}
         run: |

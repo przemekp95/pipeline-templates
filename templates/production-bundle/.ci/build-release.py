@@ -49,25 +49,30 @@ def approved(base, branch, names):
     return bundle
 
 
-def previous(config, names):
+def selection(paths, config):
+    if os.getenv("CI_SKIP_INDEPENDENT_DEPLOY") == "true":
+        return impact["deployment_images"](paths, config)
+    return {entry["name"] for entry in impact["classify"](paths, *config)["images"]}
+
+
+def previous(config, names, changed):
     branch = os.environ["DEFAULT_BRANCH"]
     base = os.environ.get("BASE_SHA", "")
     if (os.getenv("GITHUB_EVENT_NAME") != "push" or os.getenv("GITHUB_RUN_ATTEMPT") != "1"
             or os.getenv("GITHUB_REF") != "refs/heads/" + branch or not SHA.fullmatch(base)
             or command("git", "rev-parse", "HEAD^1") != base):
         return None
-    plan = impact["classify"](impact["changed_paths"](), *config)
-    changed = {image["name"] for image in plan["images"]}
     if changed == names:
         return None
-    # Look through contiguous documentation-only commits. Never cross an unverified code change.
+    # Cross only consecutive commits with no inputs to this release.
     for _ in range(10):
         parents = command("git", "show", "-s", "--format=%P", base).split()
         if not parents:
             break
         parent = parents[0]
         paths = command("git", "diff", "--no-renames", "--name-only", "-z", parent, base, "--")
-        if not impact["classify"](paths.split("\0")[:-1], *config)["documentation"]:
+        earlier = impact["classify"](paths.split("\0")[:-1], *config)
+        if not (earlier["documentation"] or (earlier["exclusion"] and os.getenv("CI_SKIP_INDEPENDENT_DEPLOY") == "true")):
             break
         base = parent
     return approved(base, branch, names), changed
@@ -79,10 +84,17 @@ def main():
     head = os.environ["GITHUB_SHA"]
     if not names or not SHA.fullmatch(head) or command("git", "rev-parse", "HEAD") != head:
         sys.exit("Expected configured components and the exact checked out commit")
+    isolated = os.getenv("CI_ISOLATE_COMPONENTS") == "true"
+    paths = impact["changed_paths"]()
+    if isolated and not paths:
+        sys.exit("Cannot establish the deployment range")
+    expected = selection(paths, config)
     try:
-        prior, changed = previous(config, names) or (None, names)
+        prior, changed = previous(config, names, expected) or (None, names)
     except UNAVAILABLE:
         prior, changed = None, names
+    if isolated and expected != names and (not prior or expected != changed):
+        sys.exit("Partial release needs a verified previous manifest")
     images, revisions = {}, {}
     for name in sorted(names):
         if prior and name not in changed:
@@ -90,6 +102,8 @@ def main():
             try:
                 command("bash", ".ci/verify-image.sh", name, ref, source)
             except UNAVAILABLE:
+                if isolated:
+                    sys.exit(f"{name}: cannot verify the unchanged image")
                 print(f"{name}: registry proof unavailable", file=sys.stderr)
             else:
                 images[name], revisions[name] = ref, source
