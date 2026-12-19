@@ -1,0 +1,7 @@
+name: Check shared CI
+description: Check workflow pins and Dependabot coverage on Ubuntu with Ruby
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: ruby "$GITHUB_ACTION_PATH/check.rb"
