@@ -199,3 +199,64 @@ esac""",
             "path":".github/workflows/ci.yml","status":"completed","conclusion":"success",
             "repository":{"full_name":"example/project"}}]}))
         self.assertEqual(self.release()["revisions"], {"web":head,"api":head})
+
+    def test_reporting_keeps_full_ci_and_mixed_changes_deploy(self):
+        self.write(".github/scripts/report-pr-main.cjs")
+        plan = self.plan(event="push")
+        self.assertEqual(plan["exclusion"], "timing")
+        self.assertEqual(plan["scope"], "full")
+        self.assert_selection(plan, ["backup", "integration", "playwright"], ["web", "api"])
+        self.assertEqual(self.plan(before="0"*40)["exclusion"], "")
+        self.write("web/page")
+        self.assertEqual(self.plan()["exclusion"], "")
+
+    def test_detached_release_never_hides_image_inputs_or_renames(self):
+        config = json.loads((self.root / ".github/ci-impact.json").read_text())
+        config["separateDeployments"] = ["profiles/legal/", "web/profile/"]
+        self.write(".github/ci-impact.json", json.dumps(config))
+        self.base = self.commit()
+        self.write("profiles/legal/a")
+        self.assertEqual(self.plan()["exclusion"], "separate")
+        self.write("web/profile/a")
+        self.assertEqual(self.plan()["exclusion"], "")
+        self.base = self.git("rev-parse","HEAD")
+        self.git("mv","web/profile/a","profiles/legal/b")
+        self.assertEqual(self.plan()["exclusion"], "")
+
+    def test_strict_build_does_not_expand_partial_release_without_receipt(self):
+        from unittest.mock import patch
+        self.write("web/page")
+        self.commit()
+        with patch.dict(os.environ, CI_ISOLATE_COMPONENTS="true"):
+            with self.assertRaises(subprocess.CalledProcessError):
+                self.release()
+
+    def test_partial_release_uses_runtime_changes_even_with_report_changes(self):
+        import runpy
+        impact = runpy.run_path(str(SCRIPT))
+        checks = [(["web/"], {"playwright"})]
+        images = [(["web/"], {"name":"web"}), (["api/"], {"name":"api"})]
+        config = ([], checks, images, ["profiles/legal/"])
+        files = ["web/page", "profiles/legal/page", ".github/scripts/report-pr-main.cjs"]
+        self.assertEqual(impact["deployment_images"](files, config), {"web"})
+        self.assertEqual(impact["deployment_images"](files+["unknown"], config), {"web","api"})
+        self.assertEqual(impact["deployment_images"](files+[".github/workflows/ci.yml"], config), {"web","api"})
+
+    def test_timing_and_docs_need_both_permissions(self):
+        from unittest.mock import patch
+        self.write(".github/scripts/report-pr-main.test.mjs")
+        self.write("docs/guide.md")
+        with patch.dict(os.environ, CI_SKIP_DOCS_DEPLOY="false"):
+            self.assertEqual(self.plan()["exclusion"], "")
+        with patch.dict(os.environ, CI_SKIP_DOCS_DEPLOY="true"):
+            self.assertEqual(self.plan()["exclusion"], "timing")
+            self.write("docs/runtime.json")
+            self.assertEqual(self.plan()["exclusion"], "")
+
+    def test_root_context_prevents_reporting_exemption(self):
+        cfg = json.loads((self.root / ".github/ci-images.json").read_text())
+        cfg["images"][0]["paths"] = ["."]
+        self.write(".github/ci-images.json", json.dumps(cfg))
+        self.base = self.commit()
+        self.write(".github/workflows/pr-main-timing.yml")
+        self.assertEqual(self.plan()["exclusion"], "")

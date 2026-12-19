@@ -10,23 +10,41 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: read
+    outputs:
+      uploaded: ${{ steps.upload.outcome }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+          fetch-depth: 0
+      - id: impact
+        uses: ./.github/actions/classify-impact
+      - name: Documentation only - no deployment
+        if: github.event_name == 'push' && vars.CI_SKIP_DOCS_DEPLOY == 'true' && steps.impact.outputs.documentation == 'true'
+        run: echo 'Documentation only - no deployment' >> "$GITHUB_STEP_SUMMARY"
+      - name: Timing report only - no deployment
+        if: github.event_name == 'push' && vars.CI_SKIP_INDEPENDENT_DEPLOY == 'true' && steps.impact.outputs.exclusion == 'timing'
+        run: echo 'Timing report only - no deployment' >> "$GITHUB_STEP_SUMMARY"
+      - name: Separate release - no deployment
+        if: github.event_name == 'push' && vars.CI_SKIP_INDEPENDENT_DEPLOY == 'true' && steps.impact.outputs.exclusion == 'separate'
+        run: echo 'Separate release - no deployment' >> "$GITHUB_STEP_SUMMARY"
       - uses: ./.github/actions/setup-project
       - name: Build and verify the site
         run: |
           ./.codex/verify
           test -s dist/index.html
-      - name: Upload the tested artifact
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+      - id: upload
+        name: Upload the tested artifact
+        if: >-
+          github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+          (vars.CI_SKIP_DOCS_DEPLOY != 'true' || steps.impact.outputs.documentation != 'true') &&
+          (vars.CI_SKIP_INDEPENDENT_DEPLOY != 'true' || steps.impact.outputs.exclusion == '')
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5
         with:
           path: dist
   deploy:
     needs: verify
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.verify.outputs.uploaded == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

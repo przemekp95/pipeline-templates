@@ -118,6 +118,18 @@ class ComponentPromotionTest(PromotionFixture):
             'if [ -n "${FAIL:-}" ]; then exit 1; fi\n'
         )
 
+    def test_isolation_stops_unrelated_worker_refresh(self):
+        self.inspector(self.state, {"web":self.state["web"]})
+        result = self.run_release(self.bundle, CI_ISOLATE_COMPONENTS="true")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.history(), ["staging []","verify staging"])
+
+    def test_isolation_allows_selected_web_only(self):
+        self.inspector({"worker":self.state["worker"]}, {"worker":self.state["worker"]})
+        result = self.run_release(self.bundle, CI_ISOLATE_COMPONENTS="true")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.history(), ['staging ["web"]', "verify staging", 'production ["web"]', "verify production"])
+
     def test_selects_independently_per_environment_and_verifies_both(self):
         self.inspector(self.state, {**self.state, "worker": {**self.state["worker"], "configMatches": False}})
         result = self.run_release(self.bundle)

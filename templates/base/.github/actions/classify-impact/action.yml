@@ -1,6 +1,9 @@
 name: Classify pipeline impact
 description: Determine additional tests and images from the checked-out Git diff.
 outputs:
+  exclusion:
+    description: Optional deployment exclusion independent of verification.
+    value: ${{ steps.plan.outputs.exclusion }}
   documentation:
     description: Only explicitly mapped Markdown documentation changed.
     value: ${{ steps.plan.outputs.documentation }}
@@ -22,5 +25,6 @@ runs:
     - id: plan
       shell: bash
       env:
+        CI_SKIP_DOCS_DEPLOY: ${{ vars.CI_SKIP_DOCS_DEPLOY }}
         BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
       run: python3 -B .github/scripts/ci-impact.py
