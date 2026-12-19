@@ -1,5 +1,6 @@
 {
   "quick": [
+    ["./.codex/check-toolchain", "composer"],
     ["composer", "run-script", "--no-interaction", "lint"],
     ["composer", "run-script", "--no-interaction", "format:check"],
     ["composer", "run-script", "--no-interaction", "typecheck"]

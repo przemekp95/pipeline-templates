@@ -24,7 +24,7 @@ jobs:
         with:
           php-version-file: templates/composer/.php-version
           coverage: none
-          tools: composer:v2
+          tools: composer:2.10.1
       - name: Install validation tools
         run: |
           npm install --global corepack@0.37.0

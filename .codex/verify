@@ -43,7 +43,7 @@ file_put_contents('ran-checks', $argv[1] . PHP_EOL, FILE_APPEND);
 exit($argv[1] === getenv('FAILING_CHECK') ? 1 : 0);
 PHP
         else
-            package_manager=$(if [ "$manager" = npm ]; then printf 'npm@%s' "$(npm --version)"; else printf '%s' 'pnpm@9.12.2'; fi)
+            package_manager=$(if [ "$manager" = npm ]; then printf "%s" "npm@11.21.3"; else printf '%s' 'pnpm@9.12.2'; fi)
             node - "$package_manager" <<'JS'
 const { writeFileSync } = require('node:fs');
 const checks = ['lint', 'format:check', 'typecheck', 'test', 'build'];
@@ -90,6 +90,16 @@ ADR
                 composer install --no-interaction
                 ;;
         esac
+        mkdir wrong
+        printf "#!/bin/sh\necho 0.0.0\n" > wrong/node
+        chmod +x wrong/node
+        cp wrong/node wrong/php
+        if PATH="$PWD/wrong:$PATH" ./.codex/verify > wrong.log 2>&1; then
+            echo "Wrong runtime accepted ($manager)" >&2
+            exit 1
+        fi
+        grep -E "^(node|php): expected" wrong.log
+        test ! -e ran-checks
         ./.codex/verify
         diff -u "$fixture_root/expected-checks" ran-checks
 
