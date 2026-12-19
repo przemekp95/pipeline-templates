@@ -9,4 +9,6 @@ runs:
         cache: npm
         cache-dependency-path: package-lock.json
     - shell: bash
-      run: npm ci
+      run: |
+        ./.codex/check-toolchain npm
+        npm ci

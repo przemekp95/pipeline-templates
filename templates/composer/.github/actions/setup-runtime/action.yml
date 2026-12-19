@@ -7,8 +7,9 @@ runs:
       with:
         php-version-file: .php-version
         coverage: none
-        tools: composer:v2
+        tools: composer:2.10.1
     - shell: bash
       run: |
+        ./.codex/check-toolchain composer
         test -f composer.lock
         composer install --no-interaction --no-progress --prefer-dist

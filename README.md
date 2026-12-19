@@ -5,10 +5,22 @@ Publiczny katalog plików startowych do przenoszenia do projektów. Każdy proje
 ## Podstawowe CI
 
 1. Skopiuj pliki z `templates/base` i wybierz **jeden** wariant, `templates/npm`, `templates/pnpm` albo `templates/composer`. Scal istniejące workflowy i hooki ręcznie. Zachowaj uprawnienia wykonania skryptów w `.codex/`.
-2. Ustaw wspólną wersję dla developmentu i CI w `.nvmrc` albo `.php-version`. Warianty Node zaczynają od Node 26, a Composer od PHP 8.5. Dopasuj ewentualne obrazy Docker oraz rozszerzenia PHP. Dla pnpm zadeklaruj dokładną wersję w polu `packageManager` i zainstaluj lokalnie Corepack zgodny z Node. Przykład używa `npm install --global corepack@0.37.0`.
+2. Ustaw wspólne wersje dla lokalnego środowiska i CI zgodnie z tabelą poniżej. Dopasuj obrazy Docker oraz rozszerzenia PHP.
 3. Zdefiniuj pięć skryptów wymaganych przez bramkę jakości w sekcji `scripts` pliku `package.json` lub `composer.json`. Zatwierdź odpowiedni lockfile i zainstaluj zależności przez `npm ci`, `corepack pnpm install --frozen-lockfile` lub `composer install`.
 4. Lokalnie zainstaluj Python 3 i `actionlint` (wzorzec CI używa `go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.11`). Uruchom `./.codex/verify` i sprawdź wynik joba `verify` na PR. Jeśli projekt używa Codexa, sprawdź też aktywację i blokowanie jego hooka Stop w zaufanej konfiguracji. Wymaganą kontrolę GitHuba ustaw zgodnie z polityką projektu.
 5. Dopasuj gałąź domyślną, runner, wymagane zależności systemowe oraz limity czasu. Wersje akcji zewnętrznych aktualizuj świadomie po sprawdzeniu SHA w ich repozytoriach.
+
+## Wersje narzędzi
+
+| Wariant | Źródło wersji | Kontrola przed instalacją |
+| --- | --- | --- |
+| npm | dokładna wersja w `.nvmrc` (26.15.1) i `"packageManager": "npm@11.21.3"` w `package.json` | `./.codex/check-toolchain npm` |
+| pnpm | `.nvmrc` (26.15.1), dokładna wersja w `package.json`, np. `"packageManager": "pnpm@9.12.2"`, Corepack 0.37.0 | `./.codex/check-toolchain pnpm` |
+| Composer | linia PHP 8.5 w `.php-version` (dopuszcza poprawki) i dokładna wersja 2.10.1 w `.composer-version` | `./.codex/check-toolchain composer` |
+
+Uruchom kontrolę z katalogu głównego projektu z Pythonem 3. Opcjonalny argument katalogu, np. `./.codex/check-toolchain npm web`, wskazuje miejsce uruchomienia narzędzia i odczytu `package.json`. Pliki wersji pozostają w katalogu głównym. Dla pnpm zainstaluj wcześniej `npm install --global corepack@0.37.0`. Corepack może pobrać pnpm przy pierwszym użyciu.
+
+Kontrola działa w `quick`, `verify` i akcji `setup-runtime` przed instalacją zależności projektu. Przy zmianie Node sprawdź wersję dołączonego npm. Przy zmianie Corepacka lub Composera zaktualizuj również odpowiednią akcję `setup-runtime`, a w katalogu szablonów także workflow `validate.yml`. Ponów instalację z lockfile i pełną weryfikację.
 
 ## Wspólna bramka jakości
 
@@ -341,7 +353,7 @@ Dla własnego projektu skopiuj wybrane pliki. Aktualizacja katalogu szablonów w
 
 ## Weryfikacja katalogu
 
-Wymaga Node 26, Corepacka, PHP 8.5, Composer 2, Git, Python 3, `actionlint`, Dockera i `curl`. Polecenie `./.codex/verify` sprawdza workflow katalogu, testuje hook Stop i składa trzy warianty wraz z pasującymi dodatkami w tymczasowych repozytoriach. Warianty przechodzą instalację z lockfile’a oraz sprawdzenia poprawnej i błędnej konfiguracji. Testy klasyfikatora używają rzeczywistych commitów Git i sprawdzają wyjścia dla workflowów. Testy dodatków uruchamiają obraz HTTP z wybranego kontekstu i odtwarzają dane w dwóch kontenerach PostgreSQL. Publikacja Pages i obrazów wymaga osobnego testu w repozytorium konsumenta.
+Wymaga wersji Node, npm, Corepacka, PHP i Composera z tabeli powyżej oraz Git, Python 3, `actionlint`, Dockera i `curl`. Polecenie `./.codex/verify` sprawdza workflow katalogu, testuje hook Stop i składa trzy warianty wraz z pasującymi dodatkami w tymczasowych repozytoriach. Warianty przechodzą instalację z lockfile’a oraz sprawdzenia poprawnej i błędnej konfiguracji. Testy klasyfikatora używają rzeczywistych commitów Git i sprawdzają wyjścia dla workflowów. Testy dodatków uruchamiają obraz HTTP z wybranego kontekstu i odtwarzają dane w dwóch kontenerach PostgreSQL. Publikacja Pages i obrazów wymaga osobnego testu w repozytorium konsumenta.
 
 ## Wspólne workflowy
 

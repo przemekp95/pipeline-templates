@@ -14,4 +14,6 @@ runs:
     - shell: bash
       run: npm install --global corepack@0.37.0
     - shell: bash
-      run: pnpm install --frozen-lockfile
+      run: |
+        ./.codex/check-toolchain pnpm
+        corepack pnpm install --frozen-lockfile
