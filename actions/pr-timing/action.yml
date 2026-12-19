@@ -1,0 +1,23 @@
+name: PR timing
+description: Run the trusted default branch reporter
+inputs:
+  integration-branch:
+    description: Override the local integration branch
+    default: ''
+  production-jobs:
+    description: Comma separated release job names
+    default: ''
+runs:
+  using: composite
+  steps:
+    - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+      env:
+        BRANCH_OVERRIDE: ${{ inputs.integration-branch }}
+        JOB_OVERRIDE: ${{ inputs.production-jobs }}
+      with:
+        script: |
+          const report = require('./.github/scripts/report-pr-main.cjs');
+          const options = { github, context, core };
+          if (process.env.BRANCH_OVERRIDE) options.integrationBranch = process.env.BRANCH_OVERRIDE;
+          if (process.env.JOB_OVERRIDE) options.productionJobs = process.env.JOB_OVERRIDE.split(',').map(s => s.trim());
+          await report(options);

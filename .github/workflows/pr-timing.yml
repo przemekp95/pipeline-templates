@@ -1,0 +1,26 @@
+name: pr-timing
+on:
+  workflow_call:
+    inputs:
+      integration-branch:
+        type: string
+      production-jobs:
+        type: string
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+jobs:
+  run:
+    if: github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.id == github.event.repository.id
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: przemekp95/pipeline-templates/actions/pr-timing@a7c19c5414aa9a1fdda9d51f945735115d10b100 # v1.0.0-rc.1
+        with:
+          integration-branch: ${{ inputs.integration-branch }}
+          production-jobs: ${{ inputs.production-jobs }}
