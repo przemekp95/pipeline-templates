@@ -1,0 +1,15 @@
+name: ci-policy
+on:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: przemekp95/pipeline-templates/actions/ci-policy@a7c19c5414aa9a1fdda9d51f945735115d10b100 # v1.0.0-rc.1

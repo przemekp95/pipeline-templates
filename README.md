@@ -1,6 +1,6 @@
 # Szablony CI/CD dla GitHub Actions
 
-Prywatny katalog plików startowych do przenoszenia do projektów. Każdy projekt wybiera wersję swojego środowiska, utrzymuje lockfile i dobiera narzędzia do wspólnej bramki jakości. Pliki zaadaptowane do projektu trafiają do jego repozytorium i są wersjonowane razem z nim.
+Publiczny katalog plików startowych do przenoszenia do projektów. Każdy projekt wybiera wersję swojego środowiska, utrzymuje lockfile i dobiera narzędzia do wspólnej bramki jakości. Pliki zaadaptowane do projektu trafiają do jego repozytorium i są wersjonowane razem z nim.
 
 ## Podstawowe CI
 
@@ -337,8 +337,28 @@ SMOKE_PORT=8080 SMOKE_PATH=/health bash .ci/docker-smoke.sh
 
 ## Kopia a współdzielenie
 
-Dla własnego projektu skopiuj wybrane pliki. Aktualizacja katalogu szablonów wymaga wtedy PR w projekcie. Reusable workflow Playwright jest gotowy do lokalnego wywołania w obrębie projektu. Po pojawieniu się kilku konsumentów ze wspólnym kontraktem można opublikować wersjonowany wspólny workflow. Prywatne akcje i workflowy GitHuba mogą być udostępniane innym prywatnym repozytoriom tego właściciela po zmianie ustawień dostępu. [Dokumentacja GitHuba](https://docs.github.com/en/actions/how-tos/reuse-automations/share-across-private-repositories)
+Dla własnego projektu skopiuj wybrane pliki. Aktualizacja katalogu szablonów wymaga wtedy PR w projekcie. Reusable workflow Playwright jest gotowy do lokalnego wywołania w obrębie projektu.
 
 ## Weryfikacja katalogu
 
 Wymaga Node 26, Corepacka, PHP 8.5, Composer 2, Git, Python 3, `actionlint`, Dockera i `curl`. Polecenie `./.codex/verify` sprawdza workflow katalogu, testuje hook Stop i składa trzy warianty wraz z pasującymi dodatkami w tymczasowych repozytoriach. Warianty przechodzą instalację z lockfile’a oraz sprawdzenia poprawnej i błędnej konfiguracji. Testy klasyfikatora używają rzeczywistych commitów Git i sprawdzają wyjścia dla workflowów. Testy dodatków uruchamiają obraz HTTP z wybranego kontekstu i odtwarzają dane w dwóch kontenerach PostgreSQL. Publikacja Pages i obrazów wymaga osobnego testu w repozytorium konsumenta.
+
+## Wspólne workflowy
+
+W zadaniu z uprawnieniami `contents: read` użyj
+`uses: przemekp95/pipeline-templates/.github/workflows/ci-policy.yml@SHA`.
+Zastąp SHA pełnym identyfikatorem commitu wydania i dodaj komentarz `# v1.0.0`.
+Włącz aktualizacje Dependabota dla `github-actions` w katalogu `/` co tydzień.
+Kontrola sprawdza składnię YAML, powtórzone klucze, przypięcie katalogu i harmonogram.
+Wyjątek ignore w tym repo dotyczy wyłącznie wewnętrznych odwołań między wydaniami.
+Przy wydaniu przypnij obie akcje do sprawdzonego commitu przed oznaczeniem workflowów.
+
+Do raportowania po zakończeniu produkcyjnego push użyj analogicznie
+`pr-timing.yml` w zdarzeniu `workflow_run` ograniczonym do gałęzi produkcyjnej.
+Dodaj odczyt `actions` i `pull-requests`. Repozytorium musi dostarczać
+`.github/scripts/report-pr-main.cjs` eksportujący funkcję przyjmującą
+`{github, context, core, integrationBranch, productionJobs}`. Opcjonalne wejścia
+`integration-branch` i `production-jobs` (lista oddzielona przecinkami)
+nadpisują lokalne wartości domyślne. Nie przekazuj sekretów.
+Obie akcje z katalogu actions można też wywołać wprost po checkout na Ubuntu.
+Raport uruchamiaj wyłącznie z zaufanego kodu gałęzi domyślnej.

@@ -1,0 +1,7 @@
+name: Shared configuration
+on: [pull_request, push]
+permissions:
+  contents: read
+jobs:
+  check:
+    uses: ./.github/workflows/ci-policy.yml
