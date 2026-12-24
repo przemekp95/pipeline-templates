@@ -14,7 +14,7 @@ permissions:
 jobs:
   gate:
     runs-on: ubuntu-latest
-    timeout-minutes: 17
+    timeout-minutes: 2
     outputs:
       results: ${{ steps.receipts.outputs.results }}
     steps:
@@ -100,13 +100,12 @@ jobs:
               if failures is None:
                   failures = {}
               try:
-                  return poll(event, env, failures)
+                  return snapshot(event, env, failures)
               except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError, http.client.HTTPException):
                   return HOSTED | failures
 
 
-          def poll(event, env, failures):
-              start = time.monotonic()
+          def snapshot(event, env, failures):
               if not trusted(event, env) or not re.fullmatch(r'ssh-ed25519 [A-Za-z0-9+/]{68}( [^\r\n]*)?', env['PUB']):
                   return HOSTED | failures
               repo, sha, run = env['GITHUB_REPOSITORY'], env['GITHUB_SHA'], env['GITHUB_RUN_ID']
@@ -118,48 +117,32 @@ jobs:
               with tempfile.TemporaryDirectory() as tmp:
                   allowed, sig = Path(tmp)/'allowed', Path(tmp)/'sig'
                   allowed.write_text('gate '+' '.join(env['PUB'].split()[:2])+'\n')
-                  deadline = start + 45
-                  while time.monotonic() < deadline:
-                      rows = fetch(path, env['TOKEN'])
-                      if not isinstance(rows, list) or len(rows) > 100:
+                  rows = fetch(path, env['TOKEN'])
+                  if not isinstance(rows, list) or len(rows) > 100:
+                      return HOSTED | failures
+                  # GitHub lists newest first. A verified failure overrides newer notifications.
+                  found = failures.copy()
+                  for row in rows:
+                      if not isinstance(row, dict):
                           return HOSTED | failures
-                      # GitHub lists newest first. Only verified failures persist across snapshots.
-                      found = failures.copy()
-                      for row in rows:
-                          if not isinstance(row, dict):
-                              return HOSTED | failures
-                          context = row.get('context')
-                          if not isinstance(context, str) or not context.startswith('nucbox/'):
-                              continue
-                          task = context[7:]
-                          desc = row.get('description')
-                          if row.get('state') == 'success' and isinstance(desc, str):
-                              label, _, issued = desc.partition(':')
-                              if label in ('running', 'hosted'):
-                                  state = 'pending' if label == 'running' else 'error'
-                                  row = dict(row, state=state, description=issued)
-                          if task not in TASKS or task in failures:
-                              continue
-                          # A newer notification cannot override a signed failure.
-                          if task in found and row.get('state') != 'failure':
-                              continue
-                          if verify(row, task, prefix, url, allowed, sig):
-                              if row['state'] == 'failure':
-                                  failures[task] = 'failure'
-                              found[task] = row['state']
-                      if 'pending' in found.values():
-                          deadline = start + 900
-                          if __name__ == '__main__':
-                              signal.setitimer(signal.ITIMER_REAL, max(0.001, deadline - time.monotonic()))
-                      elif len(found) == len(TASKS):
-                          break
-                      left = deadline - time.monotonic()
-                      if left <= 0:
-                          break
-                      try:
-                          time.sleep(min(left, 5))
-                      except TimeoutError:
-                          break
+                      context = row.get('context')
+                      if not isinstance(context, str) or not context.startswith('nucbox/'):
+                          continue
+                      task = context[7:]
+                      desc = row.get('description')
+                      if row.get('state') == 'success' and isinstance(desc, str):
+                          label, _, issued = desc.partition(':')
+                          if label in ('running', 'hosted'):
+                              state = 'pending' if label == 'running' else 'error'
+                              row = dict(row, state=state, description=issued)
+                      if task not in TASKS or task in failures:
+                          continue
+                      if task in found and row.get('state') != 'failure':
+                          continue
+                      if verify(row, task, prefix, url, allowed, sig):
+                          if row['state'] == 'failure':
+                              failures[task] = 'failure'
+                          found[task] = row['state']
                   return {task: found[task] if task in found and found[task] not in ('pending','error') else 'hosted'
                           for task in TASKS}
 

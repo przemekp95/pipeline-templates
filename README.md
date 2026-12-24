@@ -415,12 +415,10 @@ v2|owner/repo|pr-number|head-sha|base-sha|merge-sha|run-id|run-attempt|task|stat
 
 Append the padded URL-safe base64 of the entire armored signature to
 `https://github.com/owner/repo/actions/runs/run-id#` as the target URL.
-The gate reads the latest 100 statuses every five seconds and takes the
-newest valid signature per task for this attempt, at most 900 seconds old.
-A signed `pending` in the first 35 seconds extends polling to at most
-270 seconds total, with a hard stop at 285 seconds. Ten final results
-end polling immediately. A verified failure remains binding even if later
-polls omit the status or the API becomes unavailable.
+The gate reads the latest 100 statuses once. It accepts receipts for this
+run and attempt up to 1000 seconds old. A signed failure takes precedence
+over any newer notification for that task. Otherwise the newest verified
+status wins. Missing and pending receipts immediately select hosted checks.
 
 To avoid blocking the PR during local processing or infrastructure failure,
 publish notifications as GitHub status `success` with description
@@ -473,8 +471,9 @@ required `group` input per call.
   suppbrowser2 and suppbrowser3.
 - `images` covers dockerweb, dockereditorial and dockerqes.
 
-The gate waits up to 45 seconds for receipts. Signed pending work extends
-the total wait to 900 seconds. Read the `results` JSON object by task name.
+The gate reads the latest 100 statuses once and accepts signatures up to
+900 seconds old. Signed failures take precedence. Pending tasks run hosted.
+Read the `results` JSON object by task name.
 Skip the corresponding hosted check only on `success`. Fail that check on
 `failure`. Run the hosted check on `hosted`, missing output or gate failure.
 Keep downstream checks eligible after gate failure with a cancellation guard.
@@ -497,8 +496,8 @@ v1|{repo}|{sha}|{run_id}|{attempt}|{event}|{mode}|{state}|{epoch}
 
 Append the padded URL-safe base64 signature to
 `https://github.com/{repo}/actions/runs/{run_id}#`. Use a 10-digit Unix
-timestamp at most 120 seconds old as the description for success and failure.
+timestamp at most 900 seconds old as the description for success and failure.
 Transport signed pending and error states as success with descriptions
 `running:{epoch}` and `hosted:{epoch}` respectively. A verified failure
-wins within the latest 100 statuses. The gate waits up to 55 seconds.
-Only a manual run with verified pending work can extend the total to 50 minutes.
+wins within the latest 100 statuses. Both scheduled and manual runs read
+statuses once. Missing or pending results immediately select hosted checks.
