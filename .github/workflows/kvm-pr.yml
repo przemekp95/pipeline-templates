@@ -1,0 +1,158 @@
+name: Signed PR receipts
+on:
+  workflow_call:
+    outputs:
+      lint:
+        value: ${{ jobs.gate.outputs.lint }}
+      routing1:
+        value: ${{ jobs.gate.outputs.routing1 }}
+      routing2:
+        value: ${{ jobs.gate.outputs.routing2 }}
+      editorial:
+        value: ${{ jobs.gate.outputs.editorial }}
+permissions:
+  contents: read
+  statuses: read
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      lint: ${{ steps.receipts.outputs.lint }}
+      routing1: ${{ steps.receipts.outputs.routing1 }}
+      routing2: ${{ steps.receipts.outputs.routing2 }}
+      editorial: ${{ steps.receipts.outputs.editorial }}
+    steps:
+      - name: Check signed commit statuses
+        id: receipts
+        env:
+          PUB: ${{ vars.KVM_LINT_PUBLIC_KEY }}
+          TOKEN: ${{ github.token }}
+        run: |
+          python3 -I - <<'PY'
+          import base64, http.client, json, os, re, signal, subprocess, tempfile, time
+          from pathlib import Path
+
+          TASKS = ('lint', 'routing1', 'routing2', 'editorial')
+          HOSTED = dict.fromkeys(TASKS, 'hosted')
+
+
+          def trusted(event, env):
+              repo, pr = event['repository'], event['pull_request']
+              owner = repo['owner']
+              identities = {owner['login']: owner['id'], 'dependabot[bot]': 49699333}
+              actor = env['GITHUB_ACTOR']
+              return (env['GITHUB_EVENT_NAME'] == 'pull_request'
+                      and owner['type'] == 'User' and repo['private'] is True
+                      and pr['draft'] is False and pr['base']['ref'] == 'main'
+                      and all(side['repo']['id'] == repo['id']
+                              and side['repo']['full_name'] == repo['full_name'] == env['GITHUB_REPOSITORY']
+                              for side in (pr['head'], pr['base']))
+                      and actor in identities and str(identities[actor]) == env['GITHUB_ACTOR_ID']
+                      and env['GITHUB_TRIGGERING_ACTOR'] == actor
+                      and all(user['login'] == actor and identities[user['login']] == user['id']
+                              for user in (event['sender'], pr['user'])))
+
+
+          def fetch(path, token):
+              conn = http.client.HTTPSConnection('api.github.com', timeout=5)
+              try:
+                  conn.request('GET', path, headers={'Authorization': 'Bearer '+token,
+                               'User-Agent': 'kvm-pr', 'Accept': 'application/vnd.github+json'})
+                  response = conn.getresponse()
+                  if response.status != 200:
+                      return None
+                  data = response.read(2_000_001)
+                  return json.loads(data) if len(data) <= 2_000_000 else None
+              finally:
+                  conn.close()
+
+
+          def verify(row, task, prefix, url, allowed, sig):
+              state, issued, target = (row.get(k) for k in ('state','description','target_url'))
+              if (state not in ('success','failure','pending','error')
+                      or not isinstance(issued, str) or not re.fullmatch('[0-9]{10}', issued)
+                      or not 0 <= int(time.time()) - int(issued) <= 900
+                      or not isinstance(target, str) or not target.startswith(url)):
+                  return False
+              encoded = target[len(url):]
+              if not re.fullmatch('[A-Za-z0-9_-]{1,1024}={0,2}', encoded):
+                  return False
+              try:
+                  raw = base64.b64decode(encoded, altchars=b'-_', validate=True)
+                  if base64.urlsafe_b64encode(raw).decode() != encoded:
+                      return False
+                  sig.write_bytes(raw)
+                  msg = '|'.join([prefix, task, state, issued])
+                  proc = subprocess.run(['ssh-keygen','-Y','verify','-f',allowed,'-I','gate',
+                                         '-n','kvm-pr','-s',sig], input=msg.encode(),
+                                        capture_output=True, timeout=3, env={'PATH': '/usr/bin:/bin'})
+                  return proc.returncode == 0
+              except ValueError:
+                  return False
+
+
+          def decide(event, env):
+              start = time.monotonic()
+              if not trusted(event, env) or not re.fullmatch(r'ssh-ed25519 [A-Za-z0-9+/]{68}( [^\r\n]*)?', env['PUB']):
+                  return HOSTED
+              repo, sha, run = env['GITHUB_REPOSITORY'], env['GITHUB_SHA'], env['GITHUB_RUN_ID']
+              pr = event['pull_request']
+              prefix = '|'.join(['v2',repo,str(pr['number']),pr['head']['sha'],pr['base']['sha'],
+                                 sha,run,env['GITHUB_RUN_ATTEMPT']])
+              url = f'https://github.com/{repo}/actions/runs/{run}#'
+              path = f'/repos/{repo}/commits/{sha}/statuses?per_page=100'
+              with tempfile.TemporaryDirectory() as tmp:
+                  allowed, sig = Path(tmp)/'allowed', Path(tmp)/'sig'
+                  allowed.write_text('gate '+' '.join(env['PUB'].split()[:2])+'\n')
+                  deadline = start + 35
+                  while time.monotonic() < deadline:
+                      rows = fetch(path, env['TOKEN'])
+                      if not isinstance(rows, list) or len(rows) > 100:
+                          return HOSTED
+                      # GitHub lists newest first. Recompute from each snapshot.
+                      found = {}
+                      for row in rows:
+                          if not isinstance(row, dict):
+                              return HOSTED
+                          context = row.get('context')
+                          if not isinstance(context, str) or not context.startswith('nucbox/'):
+                              continue
+                          task = context[7:]
+                          desc = row.get('description')
+                          if row.get('state') == 'success' and isinstance(desc, str):
+                              label, _, issued = desc.partition(':')
+                              if label in ('running', 'hosted'):
+                                  state = 'pending' if label == 'running' else 'error'
+                                  row = dict(row, state=state, description=issued)
+                          if task in TASKS and task not in found and verify(row, task, prefix, url, allowed, sig):
+                              found[task] = row['state']
+                      if 'pending' in found.values():
+                          deadline = start + 197
+                      elif len(found) == len(TASKS):
+                          break
+                      left = deadline - time.monotonic()
+                      if left <= 0:
+                          break
+                      time.sleep(min(left, 5))
+                  return {task: found[task] if found.get(task) in ('success','failure') else 'hosted'
+                          for task in TASKS}
+
+
+          if __name__ == '__main__':
+              def expired(*args):
+                  raise TimeoutError
+              signal.signal(signal.SIGALRM, expired)
+              signal.alarm(210)
+              try:
+                  routes = decide(json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_bytes()), os.environ)
+              except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError, http.client.HTTPException):
+                  routes = HOSTED
+              finally:
+                  signal.alarm(0)
+              for task, route in routes.items():
+                  print(f'{task}: {route}')
+              with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+                  for key, value in routes.items():
+                      print(f'{key}={value}', file=output)
+          PY
