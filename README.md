@@ -417,7 +417,7 @@ Append the padded URL-safe base64 of the entire armored signature to
 The gate reads the latest 100 statuses every five seconds and takes the
 newest valid signature per task for this attempt, at most 900 seconds old.
 A signed `pending` in the first 35 seconds extends polling to at most
-197 seconds total, with a hard stop at 210 seconds. Four final results
+270 seconds total, with a hard stop at 285 seconds. Four final results
 end polling immediately.
 
 To avoid blocking the PR during local processing or infrastructure failure,

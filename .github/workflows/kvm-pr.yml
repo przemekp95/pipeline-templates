@@ -16,7 +16,7 @@ permissions:
 jobs:
   gate:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 6
     outputs:
       lint: ${{ steps.receipts.outputs.lint }}
       routing1: ${{ steps.receipts.outputs.routing1 }}
@@ -28,6 +28,9 @@ jobs:
         env:
           PUB: ${{ vars.KVM_LINT_PUBLIC_KEY }}
           TOKEN: ${{ github.token }}
+          KVM_ACTOR: ${{ github.actor }}
+          KVM_ACTOR_ID: ${{ github.actor_id }}
+          KVM_TRIGGERING_ACTOR: ${{ github.triggering_actor }}
         run: |
           python3 -I - <<'PY'
           import base64, http.client, json, os, re, signal, subprocess, tempfile, time
@@ -41,15 +44,15 @@ jobs:
               repo, pr = event['repository'], event['pull_request']
               owner = repo['owner']
               identities = {owner['login']: owner['id'], 'dependabot[bot]': 49699333}
-              actor = env['GITHUB_ACTOR']
+              actor = env['KVM_ACTOR']
               return (env['GITHUB_EVENT_NAME'] == 'pull_request'
                       and owner['type'] == 'User' and repo['private'] is True
                       and pr['draft'] is False and pr['base']['ref'] == 'main'
                       and all(side['repo']['id'] == repo['id']
                               and side['repo']['full_name'] == repo['full_name'] == env['GITHUB_REPOSITORY']
                               for side in (pr['head'], pr['base']))
-                      and actor in identities and str(identities[actor]) == env['GITHUB_ACTOR_ID']
-                      and env['GITHUB_TRIGGERING_ACTOR'] == actor
+                      and actor in identities and str(identities[actor]) == env['KVM_ACTOR_ID']
+                      and env['KVM_TRIGGERING_ACTOR'] == actor
                       and all(user['login'] == actor and identities[user['login']] == user['id']
                               for user in (event['sender'], pr['user'])))
 
@@ -128,7 +131,7 @@ jobs:
                           if task in TASKS and task not in found and verify(row, task, prefix, url, allowed, sig):
                               found[task] = row['state']
                       if 'pending' in found.values():
-                          deadline = start + 197
+                          deadline = start + 270
                       elif len(found) == len(TASKS):
                           break
                       left = deadline - time.monotonic()
@@ -143,7 +146,7 @@ jobs:
               def expired(*args):
                   raise TimeoutError
               signal.signal(signal.SIGALRM, expired)
-              signal.alarm(210)
+              signal.alarm(285)
               try:
                   routes = decide(json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_bytes()), os.environ)
               except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError, http.client.HTTPException):
