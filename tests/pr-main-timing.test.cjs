@@ -193,3 +193,11 @@ for (const marker of ['Timing report only', 'Separate release']) {
     assert.equal((await execute(options)).failures.length,1);
   });
 }
+
+test('nested delivery timing is opt-in and limited to the configured same-repository workflow', () => {
+  const { readFileSync } = require('node:fs');
+  const source = readFileSync('.github/workflows/pr-timing.yml', 'utf8');
+  assert.match(source, /delivery-workflow-path:\s+type: string/);
+  assert.match(source, /head_repository.id == github.event.repository.id &&\s+\(github.event.workflow_run.event == 'push' \|\|/);
+  assert.match(source, /inputs.delivery-workflow-path != '' &&\s+github.event.workflow_run.event == 'workflow_run' &&\s+github.event.workflow_run.path == inputs.delivery-workflow-path/);
+});

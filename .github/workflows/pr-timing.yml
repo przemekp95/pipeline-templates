@@ -2,6 +2,9 @@ name: pr-timing
 on:
   workflow_call:
     inputs:
+      delivery-workflow-path:
+        type: string
+        description: Optional repository workflow path for delivery triggered by workflow_run
       integration-branch:
         type: string
       production-jobs:
@@ -12,7 +15,13 @@ permissions:
   pull-requests: read
 jobs:
   run:
-    if: github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.id == github.event.repository.id
+    if: >-
+      github.event_name == 'workflow_run' &&
+      github.event.workflow_run.head_repository.id == github.event.repository.id &&
+      (github.event.workflow_run.event == 'push' ||
+       (inputs.delivery-workflow-path != '' &&
+        github.event.workflow_run.event == 'workflow_run' &&
+        github.event.workflow_run.path == inputs.delivery-workflow-path))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
