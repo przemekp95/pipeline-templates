@@ -374,3 +374,21 @@ Dodaj odczyt `actions` i `pull-requests`. Repozytorium musi dostarczać
 nadpisują lokalne wartości domyślne. Nie przekazuj sekretów.
 Obie akcje z katalogu actions można też wywołać wprost po checkout na Ubuntu.
 Raport uruchamiaj wyłącznie z zaufanego kodu gałęzi domyślnej.
+
+## Signed KVM lint pilot
+
+A private caller can invoke `.github/workflows/kvm-lint.yml` at a reviewed
+full commit SHA with read-only contents permission. Set the caller variable
+`KVM_LINT_PUBLIC_KEY` to a dedicated OpenSSH Ed25519 public key. Keep its
+private counterpart outside the guest. No runner registration or shared
+secret is required. Only use this pilot for a trusted main branch.
+
+Pass strings `issued` (Unix seconds), `result` (success or failure) and
+`signature` (base64 of the armored OpenSSH signature). Sign the UTF-8 bytes
+`v1|owner/repo|refs/heads/main|commit-sha|issued|result` without a newline
+using namespace `kvm-lint`. Version 1 covers npm ci with lifecycle scripts
+disabled and `./.codex/verify --lint` using the pinned project toolchain.
+A receipt is reusable for the same commit for 15 minutes. A valid failure
+fails the job. Omit the inputs for hosted execution. Missing, invalid or
+expired receipts trigger hosted lint. Verification still consumes hosted
+time. Leave mandatory checks in place during the pilot.

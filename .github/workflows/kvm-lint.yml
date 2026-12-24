@@ -1,0 +1,77 @@
+name: Signed KVM lint
+on:
+  workflow_call:
+    inputs:
+      issued:
+        type: string
+        default: ''
+      result:
+        type: string
+        default: ''
+      signature:
+        type: string
+        default: ''
+permissions:
+  contents: read
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Verify the caller's lint receipt before checkout
+        id: receipt
+        env:
+          PUB: ${{ vars.KVM_LINT_PUBLIC_KEY }}
+          ISSUED: ${{ inputs.issued }}
+          RESULT: ${{ inputs.result }}
+          SIG: ${{ inputs.signature }}
+          REPO: ${{ github.repository }}
+          REF: ${{ github.ref }}
+          SHA: ${{ github.sha }}
+        run: |
+          python3 -I - <<'PY'
+          import base64, os, re, subprocess, tempfile, time
+          from pathlib import Path
+          e = os.environ
+          route = 'hosted'
+          if (e['REF'] == 'refs/heads/main'
+                  and e['RESULT'] in ('success', 'failure')
+                  and re.fullmatch('[0-9]{10}', e['ISSUED'])
+                  and 0 <= int(time.time()) - int(e['ISSUED']) <= 900
+                  and re.fullmatch(r'ssh-ed25519 [A-Za-z0-9+/]{68}( [^\r\n]*)?', e['PUB'])
+                  and 0 < len(e['SIG']) <= 1024):
+              with tempfile.TemporaryDirectory() as tmp:
+                  allowed, sig = Path(tmp)/'allowed', Path(tmp)/'sig'
+                  allowed.write_text('lint ' + ' '.join(e['PUB'].split()[:2]) + '\n')
+                  msg = '|'.join(['v1', e['REPO'], e['REF'], e['SHA'], e['ISSUED'], e['RESULT']])
+                  try:
+                      sig.write_bytes(base64.b64decode(e['SIG'], validate=True))
+                      subprocess.run(['ssh-keygen','-Y','verify','-f',allowed,'-I','lint',
+                                      '-n','kvm-lint','-s',sig], input=msg.encode(),
+                                     capture_output=True, check=True, timeout=5)
+                  except (ValueError, subprocess.SubprocessError, OSError):
+                      pass
+                  else:
+                      route = e['RESULT']
+          print('Lint receipt decision:', route)
+          with open(e['GITHUB_OUTPUT'], 'a') as output:
+              print('route=' + route, file=output)
+          PY
+      - name: Reject signed lint failure
+        if: steps.receipt.outputs.route == 'failure'
+        run: exit 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        if: steps.receipt.outputs.route != 'success'
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        if: steps.receipt.outputs.route != 'success'
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Run hosted lint
+        if: steps.receipt.outputs.route != 'success'
+        run: |
+          npm ci --ignore-scripts --prefer-offline --no-audit --no-fund
+          ./.codex/verify --lint
