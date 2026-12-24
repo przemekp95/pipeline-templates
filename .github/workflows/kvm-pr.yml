@@ -10,6 +10,18 @@ on:
         value: ${{ jobs.gate.outputs.routing2 }}
       editorial:
         value: ${{ jobs.gate.outputs.editorial }}
+      web1:
+        value: ${{ jobs.gate.outputs.web1 }}
+      web2:
+        value: ${{ jobs.gate.outputs.web2 }}
+      web3:
+        value: ${{ jobs.gate.outputs.web3 }}
+      core1:
+        value: ${{ jobs.gate.outputs.core1 }}
+      core2:
+        value: ${{ jobs.gate.outputs.core2 }}
+      core3:
+        value: ${{ jobs.gate.outputs.core3 }}
 permissions:
   contents: read
   statuses: read
@@ -22,6 +34,12 @@ jobs:
       routing1: ${{ steps.receipts.outputs.routing1 }}
       routing2: ${{ steps.receipts.outputs.routing2 }}
       editorial: ${{ steps.receipts.outputs.editorial }}
+      web1: ${{ steps.receipts.outputs.web1 }}
+      web2: ${{ steps.receipts.outputs.web2 }}
+      web3: ${{ steps.receipts.outputs.web3 }}
+      core1: ${{ steps.receipts.outputs.core1 }}
+      core2: ${{ steps.receipts.outputs.core2 }}
+      core3: ${{ steps.receipts.outputs.core3 }}
     steps:
       - name: Check signed commit statuses
         id: receipts
@@ -36,7 +54,8 @@ jobs:
           import base64, http.client, json, os, re, signal, subprocess, tempfile, time
           from pathlib import Path
 
-          TASKS = ('lint', 'routing1', 'routing2', 'editorial')
+          COVERAGE = ('web1', 'web2', 'web3', 'core1', 'core2', 'core3')
+          TASKS = ('lint', 'routing1', 'routing2', 'editorial') + COVERAGE
           HOSTED = dict.fromkeys(TASKS, 'hosted')
 
 
@@ -73,9 +92,12 @@ jobs:
 
           def verify(row, task, prefix, url, allowed, sig):
               state, issued, target = (row.get(k) for k in ('state','description','target_url'))
+              pattern = '[0-9]{10}'
+              if task in COVERAGE and state == 'success':
+                  pattern += ':[a-f0-9]{40}:[a-f0-9]{64}'
               if (state not in ('success','failure','pending','error')
-                      or not isinstance(issued, str) or not re.fullmatch('[0-9]{10}', issued)
-                      or not 0 <= int(time.time()) - int(issued) <= 900
+                      or not isinstance(issued, str) or not re.fullmatch(pattern, issued)
+                      or not 0 <= int(time.time()) - int(issued[:10]) <= 900
                       or not isinstance(target, str) or not target.startswith(url)):
                   return False
               encoded = target[len(url):]
@@ -95,10 +117,19 @@ jobs:
                   return False
 
 
-          def decide(event, env):
+          def decide(event, env, failures=None):
+              if failures is None:
+                  failures = {}
+              try:
+                  return poll(event, env, failures)
+              except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError, http.client.HTTPException):
+                  return HOSTED | failures
+
+
+          def poll(event, env, failures):
               start = time.monotonic()
               if not trusted(event, env) or not re.fullmatch(r'ssh-ed25519 [A-Za-z0-9+/]{68}( [^\r\n]*)?', env['PUB']):
-                  return HOSTED
+                  return HOSTED | failures
               repo, sha, run = env['GITHUB_REPOSITORY'], env['GITHUB_SHA'], env['GITHUB_RUN_ID']
               pr = event['pull_request']
               prefix = '|'.join(['v2',repo,str(pr['number']),pr['head']['sha'],pr['base']['sha'],
@@ -112,12 +143,12 @@ jobs:
                   while time.monotonic() < deadline:
                       rows = fetch(path, env['TOKEN'])
                       if not isinstance(rows, list) or len(rows) > 100:
-                          return HOSTED
-                      # GitHub lists newest first. Recompute from each snapshot.
-                      found = {}
+                          return HOSTED | failures
+                      # GitHub lists newest first. Only verified failures persist across snapshots.
+                      found = failures.copy()
                       for row in rows:
                           if not isinstance(row, dict):
-                              return HOSTED
+                              return HOSTED | failures
                           context = row.get('context')
                           if not isinstance(context, str) or not context.startswith('nucbox/'):
                               continue
@@ -129,7 +160,12 @@ jobs:
                                   state = 'pending' if label == 'running' else 'error'
                                   row = dict(row, state=state, description=issued)
                           if task in TASKS and task not in found and verify(row, task, prefix, url, allowed, sig):
-                              found[task] = row['state']
+                              if row['state'] == 'failure':
+                                  failures[task] = 'failure'
+                              if task in COVERAGE and row['state'] == 'success':
+                                  found[task] = row['description'].split(':', 1)[1]
+                              else:
+                                  found[task] = row['state']
                       if 'pending' in found.values():
                           deadline = start + 270
                       elif len(found) == len(TASKS):
@@ -138,7 +174,7 @@ jobs:
                       if left <= 0:
                           break
                       time.sleep(min(left, 5))
-                  return {task: found[task] if found.get(task) in ('success','failure') else 'hosted'
+                  return {task: found[task] if task in found and found[task] not in ('pending','error') else 'hosted'
                           for task in TASKS}
 
 
@@ -146,15 +182,16 @@ jobs:
               def expired(*args):
                   raise TimeoutError
               signal.signal(signal.SIGALRM, expired)
+              failures = {}
               signal.alarm(285)
               try:
-                  routes = decide(json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_bytes()), os.environ)
+                  routes = decide(json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_bytes()), os.environ, failures)
               except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError, http.client.HTTPException):
-                  routes = HOSTED
+                  routes = HOSTED | failures
               finally:
                   signal.alarm(0)
               for task, route in routes.items():
-                  print(f'{task}: {route}')
+                  print(task, 'coverage' if ':' in route else route)
               with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
                   for key, value in routes.items():
                       print(f'{key}={value}', file=output)

@@ -11,7 +11,10 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 WORKFLOW = Path(__file__).resolve().parents[1] / '.github/workflows/kvm-pr.yml'
-HOSTED = dict.fromkeys(('lint', 'routing1', 'routing2', 'editorial'), 'hosted')
+COVERAGE = ('web1','web2','web3','core1','core2','core3')
+RECEIPT = 'a'*40 + ':' + 'b'*64
+HOSTED = dict.fromkeys(('lint', 'routing1', 'routing2', 'editorial') + COVERAGE, 'hosted')
+DONE = {k: RECEIPT if k in COVERAGE else 'success' for k in HOSTED}
 
 
 class PullRequestGate(unittest.TestCase):
@@ -34,8 +37,10 @@ class PullRequestGate(unittest.TestCase):
                         KVM_ACTOR='owner', KVM_ACTOR_ID='12', KVM_TRIGGERING_ACTOR='owner',
                         PUB=self.key.with_suffix('.pub').read_text().strip(), TOKEN='fake')
 
-    def receipt(self, task='lint', state='success', age=0):
+    def receipt(self, task='lint', state='success', age=0, suffix=None):
         issued = str(int(time.time()) - age)
+        if task in COVERAGE and state == 'success':
+            issued += ':' + RECEIPT if suffix is None else suffix
         msg = f"v2|owner/project|7|{'a'*40}|{'b'*40}|{'c'*40}|80|2|{task}|{state}|{issued}"
         signed = subprocess.run(['ssh-keygen','-q','-Y','sign','-f',self.key,'-n','kvm-pr'],
                                 input=msg.encode(), capture_output=True, check=True)
@@ -52,6 +57,8 @@ class PullRequestGate(unittest.TestCase):
                 raise AssertionError('request after deadline')
             if not pages:
                 raise AssertionError('unexpected fetch')
+            if isinstance(pages[0], Exception):
+                raise pages[0]
             return pages.pop(0) if len(pages)>1 else pages[0]
         clock = SimpleNamespace(sleep=sleep, monotonic=lambda: now[0], time=time.time)
         with patch.dict(self.gate, fetch=fetch, time=clock):
@@ -62,8 +69,8 @@ class PullRequestGate(unittest.TestCase):
     def test_latest_valid_per_task(self):
         done = [self.receipt(t) for t in HOSTED]
         self.check_gate([[self.receipt('lint','failure'),self.receipt('routing2','error'),*done]],
-                        dict(lint='failure',routing1='success',routing2='hosted',editorial='success'))
-        self.check_gate([[self.receipt(state='pending')], done], dict.fromkeys(HOSTED,'success'), 5)
+                        DONE | dict(lint='failure',routing2='hosted'))
+        self.check_gate([[self.receipt(state='pending')], done], DONE, 5)
         self.check_gate([[self.receipt(state='pending')]], HOSTED, 270)
 
     def test_invalid_or_absent(self):
@@ -104,7 +111,7 @@ class PullRequestGate(unittest.TestCase):
         hosted.update(state='success', description='hosted:'+hosted['description'])
         rest = [self.receipt(t) for t in HOSTED if t != 'lint']
         self.check_gate([[running]], HOSTED, 270)
-        self.check_gate([[hosted, self.receipt(), *rest]], dict.fromkeys(HOSTED,'success') | dict(lint='hosted'))
+        self.check_gate([[hosted, self.receipt(), *rest]], DONE | dict(lint='hosted'))
         self.check_gate([[running | dict(description=running['description'][8:])]], HOSTED, 35)
 
     def test_slow_jobs_finish_before_deadline(self):
@@ -114,4 +121,18 @@ class PullRequestGate(unittest.TestCase):
         for seconds in (190, 205, 265):
             with self.subTest(seconds=seconds):
                 pages = [[running]] * (seconds // 5) + [complete]
-                self.check_gate(pages, dict.fromkeys(HOSTED, 'success'), seconds)
+                self.check_gate(pages, DONE, seconds)
+
+    def test_signed_coverage(self):
+        valid = self.receipt('core2')
+        edited = valid | dict(description=valid['description'][:-1]+'c')
+        self.check_gate([[edited, self.receipt('web1', suffix=''),
+                          self.receipt('web2', suffix=':xxx'), self.receipt('web3', 'failure'),
+                          self.receipt('core3')]], HOSTED | dict(web3='failure', core3=RECEIPT), 35)
+
+    def test_terminal_failure_survives_outage_and_missing_rows(self):
+        failed = [self.receipt('web1','failure'), self.receipt('lint')]
+        for outage in (None, OSError(), TimeoutError(), [None]):
+            self.check_gate([failed, outage], HOSTED | dict(web1='failure'), 5)
+        self.check_gate([failed, []], HOSTED | dict(web1='failure'), 35)
+        self.check_gate([failed, [self.receipt(t) for t in HOSTED]], DONE | dict(web1='failure'), 5)

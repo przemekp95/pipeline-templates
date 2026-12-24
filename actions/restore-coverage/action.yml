@@ -1,0 +1,164 @@
+name: Restore signed coverage
+description: Restore a verified PR gate receipt into isolated temporary storage
+inputs:
+  task:
+    description: Coverage shard name
+    required: true
+  receipt:
+    description: Corresponding output of the trusted signed PR gate
+    required: false
+    default: ''
+  token:
+    description: Caller token with contents read permission
+    required: false
+    default: ''
+outputs:
+  restored:
+    description: True only when the complete shard is ready to upload
+    value: ${{ steps.restore.outputs.restored }}
+  path:
+    description: Absolute report directory for upload-artifact
+    value: ${{ steps.restore.outputs.path }}
+runs:
+  using: composite
+  steps:
+    - id: restore
+      shell: bash
+      env:
+        TASK: ${{ inputs.task }}
+        RECEIPT: ${{ inputs.receipt }}
+        TOKEN: ${{ inputs.token }}
+      run: |
+        python3 -I - <<'PY'
+        import hashlib, http.client, json, os, re, shutil, signal, sys, tempfile, zlib
+        from pathlib import Path
+
+        COMPRESSED = 20 * 1024**2
+        EXPANDED = 192 * 1024**2
+
+
+        def fetch(repo, blob, token, limit):
+            conn = http.client.HTTPSConnection('api.github.com', timeout=60)
+            try:
+                conn.request('GET', f'/repos/{repo}/git/blobs/{blob}', headers={
+                    'Authorization': 'Bearer '+token, 'User-Agent': 'restore-coverage',
+                    'Accept': 'application/vnd.github.raw+json'})
+                response = conn.getresponse()
+                if response.status != 200:
+                    raise ValueError
+                return response.read(limit+1)
+            finally:
+                conn.close()
+
+
+        def unique(pairs):
+            obj = dict(pairs)
+            if len(obj) != len(pairs):
+                raise ValueError
+            return obj
+
+
+        def invalid(value):
+            raise ValueError
+
+
+        def valid_script(script):
+            if (not isinstance(script, dict) or not isinstance(script.get('scriptId'), str)
+                    or not isinstance(script.get('url'), str)
+                    or not isinstance(script.get('functions'), list)):
+                return False
+            for fn in script['functions']:
+                if (not isinstance(fn, dict) or not isinstance(fn.get('functionName'), str)
+                        or not isinstance(fn.get('isBlockCoverage'), bool)
+                        or not isinstance(fn.get('ranges'), list) or not fn['ranges']):
+                    return False
+                for span in fn['ranges']:
+                    if (not isinstance(span, dict) or not all(type(span.get(k)) is int
+                            for k in ('startOffset','endOffset','count'))
+                            or not 0 <= span['startOffset'] <= span['endOffset'] or span['count'] < 0):
+                        return False
+            return True
+
+
+        def restore(env):
+            task, repo = env['TASK'], env['GITHUB_REPOSITORY']
+            if (not re.fullmatch('(web|core)[123]', task)
+                    or not re.fullmatch('[A-Za-z0-9-]+/[A-Za-z0-9_.-]+', repo)
+                    or not re.fullmatch('[a-f0-9]{40}:[a-f0-9]{64}', env['RECEIPT'])
+                    or not env['TOKEN']):
+                return None
+            blob, digest = env['RECEIPT'].split(':')
+            web = task.startswith('web')
+            compressed, expanded = (COMPRESSED, EXPANDED) if web else (48 * 1024**2, 320 * 1024**2)
+            data = fetch(repo, blob, env['TOKEN'], compressed)
+            if len(data) > compressed or hashlib.sha256(data).hexdigest() != digest:
+                return None
+            decoder = zlib.decompressobj(16 + zlib.MAX_WBITS)
+            raw = decoder.decompress(data, expanded+1)
+            if len(raw) > expanded or not decoder.eof or decoder.unused_data:
+                return None
+            package = json.loads(raw.decode('utf-8'), object_pairs_hook=unique, parse_constant=invalid)
+            del raw
+            if (not isinstance(package, dict) or set(package) != {'task','files'}
+                    or package['task'] != task or not isinstance(package['files'], dict)):
+                return None
+            files = package['files']
+            if web:
+                if set(files) != {f'blob-{task[-1]}.json'}:
+                    return None
+            elif not 1 <= len(files) <= 4000 or not all(
+                    re.fullmatch(r'coverage-[0-9]+-[0-9]+-[0-9]+\.json', name) for name in files):
+                return None
+            has_results = False
+            for body in files.values():
+                if not isinstance(body, str):
+                    return None
+                report = json.loads(body, parse_constant=invalid)
+                if web:
+                    if (not isinstance(report, list) or not report
+                            or not isinstance(report[0], list) or len(report[0]) != 6):
+                        return None
+                else:
+                    if (not isinstance(report, dict) or not isinstance(report.get('result'), list)
+                            or not all(valid_script(script) for script in report['result'])):
+                        return None
+                    has_results |= bool(report['result'])
+                del report
+            if not web and not has_results:
+                return None
+            root = Path(env['RUNNER_TEMP']).resolve(strict=True)
+            if not re.fullmatch(r'/[A-Za-z0-9_./ -]+', str(root)):
+                return None
+            stage = Path(tempfile.mkdtemp(dir=root, prefix='coverage-'))
+            try:
+                for name, body in files.items():
+                    with (stage/name).open('x', encoding='utf-8') as report:
+                        report.write(body)
+            except Exception:
+                shutil.rmtree(stage, ignore_errors=True)
+                raise
+            return stage
+
+
+        def main(env):
+            if env.get('RECEIPT') == 'failure':
+                return 1
+            try:
+                stage = restore(env)
+            except (OSError, KeyError, ValueError, TypeError, RecursionError, MemoryError,
+                    http.client.HTTPException, zlib.error):
+                stage = None
+            with open(env['GITHUB_OUTPUT'], 'a') as output:
+                if stage:
+                    print(f'path={stage}', file=output)
+                print('restored=' + ('true' if stage else 'false'), file=output)
+            return 0
+
+
+        if __name__ == '__main__':
+            def expired(*args):
+                raise TimeoutError
+            signal.signal(signal.SIGALRM, expired)
+            signal.alarm(150)
+            sys.exit(main(os.environ))
+        PY

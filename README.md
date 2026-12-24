@@ -403,7 +403,8 @@ without checking out code. Use only on private, same-repository, non-draft
 owner and Dependabot (ID 49699333) are trusted. The PR author, event
 sender, actor and triggering actor must all be the same account.
 
-For each of `lint`, `routing1`, `routing2` and `editorial`, publish a status
+For each of `lint`, `routing1`, `routing2`, `editorial`, `web1` through `web3`
+and `core1` through `core3`, publish a status
 on the synthetic merge commit under `nucbox/<task>`. Set its description
 to decimal Unix seconds and sign the following UTF-8 bytes without a
 trailing newline in OpenSSH namespace `kvm-pr`.
@@ -417,8 +418,9 @@ Append the padded URL-safe base64 of the entire armored signature to
 The gate reads the latest 100 statuses every five seconds and takes the
 newest valid signature per task for this attempt, at most 900 seconds old.
 A signed `pending` in the first 35 seconds extends polling to at most
-270 seconds total, with a hard stop at 285 seconds. Four final results
-end polling immediately.
+270 seconds total, with a hard stop at 285 seconds. Ten final results
+end polling immediately. A verified failure remains binding even if later
+polls omit the status or the API becomes unavailable.
 
 To avoid blocking the PR during local processing or infrastructure failure,
 publish notifications as GitHub status `success` with description
@@ -426,8 +428,37 @@ publish notifications as GitHub status `success` with description
 `pending` or `error` respectively and the bare decimal timestamp. Neither
 notification counts as a successful test.
 
-Read the four corresponding workflow outputs independently. Require
+Read the four non-coverage workflow outputs independently. Require
 `success` to skip a hosted task and fail its required check on `failure`.
 For `hosted` (including signed `error`), unexpected or absent outputs,
 or a failed gate, run the original hosted check. Use `always()` with a
 cancellation guard in dependent jobs so a failed gate cannot skip checks.
+
+### Restoring coverage shards
+
+For each successful web or core shard, store a gzip-compressed UTF-8 JSON
+object as an unreferenced Git blob in the private caller repository.
+Use exactly two fields, for example
+`{"task":"web1","files":{"blob-1.json":"[[\"1\",\"2\",\"3\",null,1,\"4\"],\"4.0\",[],[],{}]"}}`. Report values are JSON
+text. Web shards contain one matching `blob-N.json` array with a six-item first entry. Core shards
+contain 1–4000 `coverage-N-N-N.json` objects with a `result` array, where
+each N is decimal. At least one V8 result array must contain script coverage. Web shards allow 20 MiB compressed and 192 MiB expanded.
+Core shards allow 48 MiB compressed and 320 MiB expanded. Keep credentials and sensitive data out of reports.
+
+For these six successes use `unix-seconds:blob-id:sha256` as both the status
+description and the final signed field. Encode the Git blob ID and SHA-256
+of compressed bytes as 40 and 64 lowercase hex characters respectively.
+The gate emits `blob-id:sha256` for verified successes. Bare success cannot
+replace a coverage run. Failures and notifications use the regular format.
+
+Before checkout or project code, invoke `actions/restore-coverage` at the
+same reviewed commit as the gate. Pass the fixed shard name as `task`,
+its matching trusted workflow output as `receipt` and `${{ github.token }}`
+as `token` with contents read permission. Never pass a receipt directly
+from the PR. The action relies on the gate for signature verification.
+A signed failure fails the step. Only when
+`steps.restore.outputs.restored == 'true'`, use the absolute directory
+`${{ steps.restore.outputs.path }}` with the caller's pinned
+`actions/upload-artifact` step and original artifact name. Require files.
+Otherwise run the original hosted shard and upload its normal reports.
+Missing or inaccessible blobs also trigger this fallback.
