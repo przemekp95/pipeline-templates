@@ -392,3 +392,42 @@ A receipt is reusable for the same commit for 15 minutes. A valid failure
 fails the job. Omit the inputs for hosted execution. Missing, invalid or
 expired receipts trigger hosted lint. Verification still consumes hosted
 time. Leave mandatory checks in place during the pilot.
+
+## Signed pull request checks
+
+Call `.github/workflows/kvm-pr.yml` at a reviewed full commit SHA with
+`contents: read` and `statuses: read`. Configure the caller variable
+`KVM_LINT_PUBLIC_KEY` as above. The single hosted job reads commit statuses
+without checking out code. Use only on private, same-repository, non-draft
+`pull_request` events targeting main in a user-owned repository. Only the
+owner and Dependabot (ID 49699333) are trusted. The PR author, event
+sender, actor and triggering actor must all be the same account.
+
+For each of `lint`, `routing1`, `routing2` and `editorial`, publish a status
+on the synthetic merge commit under `nucbox/<task>`. Set its description
+to decimal Unix seconds and sign the following UTF-8 bytes without a
+trailing newline in OpenSSH namespace `kvm-pr`.
+
+```text
+v2|owner/repo|pr-number|head-sha|base-sha|merge-sha|run-id|run-attempt|task|state|unix-seconds
+```
+
+Append the padded URL-safe base64 of the entire armored signature to
+`https://github.com/owner/repo/actions/runs/run-id#` as the target URL.
+The gate reads the latest 100 statuses every five seconds and takes the
+newest valid signature per task for this attempt, at most 900 seconds old.
+A signed `pending` in the first 35 seconds extends polling to at most
+197 seconds total, with a hard stop at 210 seconds. Four final results
+end polling immediately.
+
+To avoid blocking the PR during local processing or infrastructure failure,
+publish notifications as GitHub status `success` with description
+`running:<unix-seconds>` or `hosted:<unix-seconds>`. Sign the logical state
+`pending` or `error` respectively and the bare decimal timestamp. Neither
+notification counts as a successful test.
+
+Read the four corresponding workflow outputs independently. Require
+`success` to skip a hosted task and fail its required check on `failure`.
+For `hosted` (including signed `error`), unexpected or absent outputs,
+or a failed gate, run the original hosted check. Use `always()` with a
+cancellation guard in dependent jobs so a failed gate cannot skip checks.
