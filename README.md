@@ -478,3 +478,27 @@ the total wait to 900 seconds. Read the `results` JSON object by task name.
 Skip the corresponding hosted check only on `success`. Fail that check on
 `failure`. Run the hosted check on `hosted`, missing output or gate failure.
 Keep downstream checks eligible after gate failure with a cancellation guard.
+
+### Nightly checks
+
+Call `.github/workflows/kvm-nightly.yml` at a reviewed full commit SHA with
+`statuses: read`, `KVM_LINT_PUBLIC_KEY` and required input `mode` set to
+`smoke` or `full`. Only scheduled and manually dispatched runs on a private
+repository's main branch qualify. The gate never checks out caller code.
+Skip the hosted check only for output `result` equal to `success`. Fail the
+check on `failure`. Run hosted on `hosted`, missing output or gate failure.
+
+Publish context `nucbox/nightly-{mode}` on the run SHA. Sign the following
+bytes without a trailing newline in OpenSSH namespace `kvm-nightly`.
+
+```text
+v1|{repo}|{sha}|{run_id}|{attempt}|{event}|{mode}|{state}|{epoch}
+```
+
+Append the padded URL-safe base64 signature to
+`https://github.com/{repo}/actions/runs/{run_id}#`. Use a 10-digit Unix
+timestamp at most 120 seconds old as the description for success and failure.
+Transport signed pending and error states as success with descriptions
+`running:{epoch}` and `hosted:{epoch}` respectively. A verified failure
+wins within the latest 100 statuses. The gate waits up to 55 seconds.
+Only a manual run with verified pending work can extend the total to 50 minutes.
