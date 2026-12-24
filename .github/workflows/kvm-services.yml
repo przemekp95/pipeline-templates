@@ -138,7 +138,12 @@ jobs:
                               if label in ('running', 'hosted'):
                                   state = 'pending' if label == 'running' else 'error'
                                   row = dict(row, state=state, description=issued)
-                          if task in TASKS and task not in found and verify(row, task, prefix, url, allowed, sig):
+                          if task not in TASKS or task in failures:
+                              continue
+                          # A newer notification cannot override a signed failure.
+                          if task in found and row.get('state') != 'failure':
+                              continue
+                          if verify(row, task, prefix, url, allowed, sig):
                               if row['state'] == 'failure':
                                   failures[task] = 'failure'
                               found[task] = row['state']

@@ -49,3 +49,16 @@ class Services(unittest.TestCase):
         hosted.update(state='success', description='hosted:'+hosted['description'])
         self.check([[hosted, *map(self.receipt, tasks)]], 0, dict.fromkeys(tasks,'success') | dict(redis='hosted'))
         self.check([[]], 45, dict.fromkeys(tasks,'hosted'))
+
+    def test_signed_failure_wins_within_snapshot(self):
+        self.load('images')
+        failed = self.receipt('dockerweb', 'failure')
+        others = [self.receipt('dockereditorial'), self.receipt('dockerqes')]
+        expected = dict(dockerweb='failure', dockereditorial='success', dockerqes='success')
+        for state in ('success', 'pending', 'error'):
+            with self.subTest(state=state):
+                newer = self.receipt('dockerweb', state)
+                self.check([[newer, *others, failed]], 0, expected)
+        success = self.receipt('dockerweb')
+        forged = success | dict(state='failure')
+        self.check([[success, *others, forged]], 0, expected | dict(dockerweb='success'))
