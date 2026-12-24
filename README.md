@@ -462,3 +462,19 @@ A signed failure fails the step. Only when
 `actions/upload-artifact` step and original artifact name. Require files.
 Otherwise run the original hosted shard and upload its normal reports.
 Missing or inaccessible blobs also trigger this fallback.
+
+### Service and image checks
+
+Call `.github/workflows/kvm-services.yml` at a reviewed commit SHA with the
+same permissions, public key and v2 receipts as the PR gate. Supply one
+required `group` input per call.
+
+- `e2e` covers postgres, redis, corebrowser1, corebrowser2, suppbrowser1,
+  suppbrowser2 and suppbrowser3.
+- `images` covers dockerweb, dockereditorial and dockerqes.
+
+The gate waits up to 45 seconds for receipts. Signed pending work extends
+the total wait to 900 seconds. Read the `results` JSON object by task name.
+Skip the corresponding hosted check only on `success`. Fail that check on
+`failure`. Run the hosted check on `hosted`, missing output or gate failure.
+Keep downstream checks eligible after gate failure with a cancellation guard.
