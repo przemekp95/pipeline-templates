@@ -2,17 +2,18 @@ import base64
 from pathlib import Path
 import subprocess
 import tempfile
-import textwrap
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
+
+from workflow_yaml import embedded_python
 
 
 class Nightly(unittest.TestCase):
     def setUp(self):
         path = Path(__file__).resolve().parents[1]/'.github/workflows/kvm-nightly.yml'
         self.assertTrue(path.is_file(), 'missing nightly workflow')
-        code = textwrap.dedent(path.read_text().split("<<'PY'\n")[1]).rsplit('\nPY', 1)[0]
+        code = embedded_python(path, 'receipts', job='gate')
         self.gate = {'__name__': 'test'}
         exec(code, self.gate)
         tmp = tempfile.TemporaryDirectory()

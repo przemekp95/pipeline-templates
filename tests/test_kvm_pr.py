@@ -4,10 +4,11 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
-import textwrap
 import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
+
+from workflow_yaml import embedded_python
 
 WORKFLOW = Path(__file__).resolve().parents[1] / '.github/workflows/kvm-pr.yml'
 COVERAGE = ('web1','web2','web3','core1','core2','core3')
@@ -19,7 +20,7 @@ DONE = {k: RECEIPT if k in COVERAGE else 'success' for k in HOSTED}
 class PullRequestGate(unittest.TestCase):
     def setUp(self):
         self.assertTrue(WORKFLOW.is_file(), 'missing PR workflow')
-        code = textwrap.dedent(WORKFLOW.read_text().split("<<'PY'\n")[1]).rsplit('\nPY', 1)[0]
+        code = embedded_python(WORKFLOW, 'receipts', job='gate')
         self.gate = {'__name__': 'test'}
         exec(code, self.gate)
         tmp = tempfile.TemporaryDirectory()
