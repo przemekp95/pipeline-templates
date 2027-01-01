@@ -6,14 +6,15 @@ import tempfile
 import time
 import unittest
 
+from workflow_yaml import step_script
+
 WORKFLOW = Path(__file__).resolve().parents[1] / '.github/workflows/kvm-lint.yml'
 
 
 class Receipts(unittest.TestCase):
     def test_receipts(self):
         self.assertTrue(WORKFLOW.is_file(), 'missing reusable workflow')
-        source = WORKFLOW.read_text().split('        run: |\n', 1)[1].split('\n      - ', 1)[0]
-        script = '\n'.join(line[10:] for line in source.splitlines())
+        script = step_script(WORKFLOW, 'receipt', job='lint')
         with tempfile.TemporaryDirectory() as tmp:
             key = Path(tmp) / 'key'
             subprocess.run(['ssh-keygen','-q','-t','ed25519','-N','','-f',key], check=True)

@@ -4,6 +4,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from workflow_yaml import workflow
+
 
 BASE = Path(__file__).resolve().parents[1] / 'templates/base/.github'
 HELPER = BASE / 'scripts/reuse-pr-checks.py'
@@ -11,17 +13,23 @@ HELPER = BASE / 'scripts/reuse-pr-checks.py'
 
 class WorkflowTest(unittest.TestCase):
     def test_only_opted_in_pushes_can_reuse_and_always_classify(self):
-        workflow = (BASE / 'workflows/ci.yml').read_text()
-        self.assertIn("github.event_name == 'pull_request' && vars.CI_REUSE_PR_CHECKS == 'true'", workflow)
-        self.assertIn("github.event_name == 'push' && vars.CI_REUSE_PR_CHECKS == 'true'", workflow)
-        self.assertEqual(workflow.count("if: steps.reuse.outputs.confirmed != 'true'"), 2)
-        self.assertIn('      - id: impact\n        uses: ./.github/actions/classify-impact', workflow)
+        verify = workflow(BASE / 'workflows/ci.yml')["jobs"]['verify']
+        steps = verify['steps']
+        by_id = {step['id']: step for step in steps if 'id' in step}
+        self.assertEqual(by_id['compare']['if'], "github.event_name == 'pull_request' && vars.CI_REUSE_PR_CHECKS == 'true'")
+        self.assertEqual(by_id['reuse']['if'], "github.event_name == 'push' && vars.CI_REUSE_PR_CHECKS == 'true'")
+        self.assertEqual(by_id['impact']['uses'], './.github/actions/classify-impact')
+        self.assertNotIn('if', by_id['impact'])
         for key in ('documentation', 'images'):
-            self.assertIn(key + ': ${{ steps.impact.outputs.' + key + ' }}', workflow)
-        self.assertIn('run: ./.codex/verify', workflow)
-        self.assertIn('name: Run full project verification', workflow)
-        self.assertIn('name: Checked PR ${{ github.event.pull_request.number }} base ${{ github.event.pull_request.base.sha }}', workflow)
-        self.assertIn("github.event_name == 'pull_request' && steps.compare.outputs.match == 'true'", workflow)
+            self.assertEqual(verify['outputs'][key], '${{ steps.impact.outputs.' + key + ' }}')
+        setup = next(step for step in steps if step.get('uses') == './.github/actions/setup-project')
+        check = next(step for step in steps if step.get('name') == 'Run full project verification')
+        self.assertEqual(check['run'].strip(), './.codex/verify')
+        self.assertEqual([step for step in steps if step.get('if') == "steps.reuse.outputs.confirmed != 'true'"],
+                         [setup, check])
+        proof_name = 'Checked PR ${{ github.event.pull_request.number }} base ${{ github.event.pull_request.base.sha }}'
+        proof = next(step for step in steps if step.get('name') == proof_name)
+        self.assertEqual(proof['if'], "github.event_name == 'pull_request' && steps.compare.outputs.match == 'true'")
 
 
 spec = importlib.util.spec_from_file_location('reuse', HELPER)

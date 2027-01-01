@@ -3,9 +3,10 @@ import hashlib
 import json
 from pathlib import Path
 import tempfile
-import textwrap
 import unittest
 from unittest.mock import patch, MagicMock
+
+from workflow_yaml import embedded_python
 
 ACTION = Path(__file__).resolve().parents[1] / 'actions/restore-coverage/action.yml'
 
@@ -13,7 +14,7 @@ ACTION = Path(__file__).resolve().parents[1] / 'actions/restore-coverage/action.
 class Restore(unittest.TestCase):
     def setUp(self):
         self.assertTrue(ACTION.is_file(), 'missing restore action')
-        code = textwrap.dedent(ACTION.read_text().split("<<'PY'\n")[1]).rsplit('\nPY', 1)[0]
+        code = embedded_python(ACTION, 'restore')
         self.action = {'__name__': 'test'}
         exec(code, self.action)
         tmp = tempfile.TemporaryDirectory()
